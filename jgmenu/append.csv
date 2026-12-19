@@ -1,4 +1,4 @@
 ^sep()
-Encerrar sessÃ£o,openbox --exit,system-log-out
+Encerrar,openbox --exit,system-log-out
 Reiniciar,systemctl reboot,system-reboot
 Desligar,systemctl poweroff,system-shutdown
