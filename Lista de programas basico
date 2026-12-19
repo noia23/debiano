@@ -4,9 +4,18 @@ lightdm-gtk-greeter,
 plymouth (ja configurar com o tema spinfinity),  
 plymouth-themes,
 openbox, 
-tint2 (colocar o link do github), 
+tint2 (https://raw.githubusercontent.com/noia23/debaino/refs/heads/main/tint2/tint2rc
+para ser colocado na pasta de configuração do tint2 
+, 
 obconf, 
-jbmenu (colocar o link do github),
+jbmenu (aqui existem tres arquivos de configuração
+https://raw.githubusercontent.com/noia23/debaino/refs/heads/main/jgmenu/append.csv --esse e padrão
+
+https://raw.githubusercontent.com/noia23/debaino/refs/heads/main/jgmenu/jgmenurc -- esse e padrão
+
+https://raw.githubusercontent.com/noia23/debaino/refs/heads/main/jgmenu/menu.sh -- esse e o filtro
+
+os links e para ser baixados com get e colocado na pasta de configuração do jbmenu),
 gsimplecal,
 sakura,
 pcmanfm, 
