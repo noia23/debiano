@@ -50,7 +50,7 @@ detect_extra_pkgs() {
     printf '%s\n' "$extra_pkgs"
 }
 
-setup_user_configs() {
+resolve_target_user() {
     target_user="${SUDO_USER:-}"
     if [ -z "$target_user" ] || [ "$target_user" = "root" ]; then
         target_user="$(awk -F: '$3 >= 1000 && $1 != "nobody" {print $1; exit}' /etc/passwd || true)"
@@ -59,13 +59,60 @@ setup_user_configs() {
     if [ -n "$target_user" ]; then
         target_home="$(getent passwd "$target_user" | cut -d: -f6)"
     else
+        target_user="root"
         target_home="/root"
     fi
+
+    printf '%s:%s\n' "$target_user" "$target_home"
+}
+
+find_debian_wallpaper() {
+    for candidate in \
+        /usr/share/desktop-base/active-wallpaper/wallpaper/contents/images/* \
+        /usr/share/desktop-base/*/wallpaper/*.* \
+        /usr/share/backgrounds/debian*/*.* \
+        /usr/share/backgrounds/*.*
+    do
+        if [ -f "$candidate" ]; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+    done
+
+    if [ -d /usr/share/desktop-base ]; then
+        find /usr/share/desktop-base -type f \( -iname "*.png" -o -iname "*.jpg" -o -iname "*.jpeg" -o -iname "*.svg" \) 2>/dev/null | head -n 1 || true
+    fi
+}
+
+setup_xdg_user_dirs() {
+    user_info="$(resolve_target_user)"
+    target_user="${user_info%%:*}"
+    target_home="${user_info##*:}"
+
+    echo "==> Atualizando diretorios do usuario com xdg-user-dirs-update..."
+    if command -v xdg-user-dirs-update >/dev/null 2>&1; then
+        if [ "$target_user" != "root" ]; then
+            if command -v runuser >/dev/null 2>&1; then
+                runuser -u "$target_user" -- env HOME="$target_home" xdg-user-dirs-update || true
+            elif command -v su >/dev/null 2>&1; then
+                su -s /bin/sh "$target_user" -c "HOME=\"$target_home\" xdg-user-dirs-update" || true
+            fi
+        else
+            xdg-user-dirs-update || true
+        fi
+    fi
+}
+
+setup_user_configs() {
+    user_info="$(resolve_target_user)"
+    target_user="${user_info%%:*}"
+    target_home="${user_info##*:}"
 
     tint2_dir="$target_home/.config/tint2"
     jgmenu_dir="$target_home/.config/jgmenu"
     openbox_dir="$target_home/.config/openbox"
-    mkdir -p "$tint2_dir" "$jgmenu_dir" "$openbox_dir"
+    pcmanfm_dir="$target_home/.config/pcmanfm/default"
+    mkdir -p "$tint2_dir" "$jgmenu_dir" "$openbox_dir" "$pcmanfm_dir"
 
     echo "==> Baixando configuracoes do tint2 e jgmenu..."
     wget -qO "$tint2_dir/tint2rc" \
@@ -88,19 +135,56 @@ nm-applet &
 volumeicon &
 EOF
 
-    if [ -n "$target_user" ] && [ "$target_user" != "root" ]; then
-        chown -R "$target_user:$target_user" "$tint2_dir" "$jgmenu_dir" "$openbox_dir"
+    wallpaper="$(find_debian_wallpaper)"
+    if [ -n "$wallpaper" ]; then
+        echo "==> Aplicando papel de parede padrao do Debian: $wallpaper"
+        cat >"$pcmanfm_dir/desktop-items-0.conf" <<EOF
+[*]
+wallpaper_mode=stretch
+wallpaper=$wallpaper
+desktop_bg=#2e3436
+desktop_fg=#ffffff
+desktop_shadow=#000000
+show_wm_menu=0
+sort=mtime;ascending;
+show_documents=0
+show_trash=1
+show_mounts=1
+EOF
+    else
+        echo "==> Aviso: papel de parede padrao do Debian nao encontrado em /usr/share." >&2
     fi
+
+    if [ "$target_user" != "root" ]; then
+        chown -R "$target_user:$target_user" \
+            "$tint2_dir" \
+            "$jgmenu_dir" \
+            "$openbox_dir" \
+            "$target_home/.config/pcmanfm"
+    fi
+
+    printf '%s\n' "$wallpaper"
 }
 
 setup_display_and_boot() {
+    wallpaper="${1:-}"
+
     echo "==> Configurando LightDM (tema Numix e lista de usuarios)..."
     mkdir -p /etc/lightdm/lightdm-gtk-greeter.conf.d
-    cat >/etc/lightdm/lightdm-gtk-greeter.conf.d/99-numix.conf <<'EOF'
+    if [ -n "$wallpaper" ]; then
+        cat >/etc/lightdm/lightdm-gtk-greeter.conf.d/99-numix.conf <<EOF
+[greeter]
+theme-name = Numix
+icon-theme-name = Papirus-Dark
+background = $wallpaper
+EOF
+    else
+        cat >/etc/lightdm/lightdm-gtk-greeter.conf.d/99-numix.conf <<'EOF'
 [greeter]
 theme-name = Numix
 icon-theme-name = Papirus-Dark
 EOF
+    fi
 
     if [ -f /etc/lightdm/lightdm-gtk-greeter.conf ]; then
         sed -i 's/^#\?theme-name=.*/theme-name = Numix/' /etc/lightdm/lightdm-gtk-greeter.conf || true
@@ -122,7 +206,7 @@ EOF
 }
 
 setup_papirus_folders() {
-    echo "==> Instalando papirus-folders e aplicando cor vermelha no Papirus-Dark..."
+    echo "==> Instalando papirus-folders e aplicando cor vermelha no Papirus-Dark (sem remover temas padrao)..."
     wget -qO- "https://raw.githubusercontent.com/PapirusDevelopmentTeam/papirus-folders/master/install.sh" | sh
     if command -v papirus-folders >/dev/null 2>&1; then
         papirus-folders -C red --theme Papirus-Dark
@@ -161,8 +245,12 @@ main() {
         pcmanfm \
         gvfs \
         gvfs-backends \
+        desktop-base \
+        xdg-user-dirs \
         numix-gtk-theme \
         papirus-icon-theme \
+        hicolor-icon-theme \
+        gnome-icon-theme \
         lxappearance \
         firefox-esr \
         network-manager \
@@ -225,8 +313,9 @@ main() {
         install_if_available $extra_pkgs
     fi
 
-    setup_user_configs
-    setup_display_and_boot
+    setup_xdg_user_dirs
+    wallpaper="$(setup_user_configs)"
+    setup_display_and_boot "$wallpaper"
     setup_papirus_folders
     setup_services
 
