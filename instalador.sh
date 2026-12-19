@@ -89,7 +89,7 @@ setup_xdg_user_dirs() {
     target_user="${user_info%%:*}"
     target_home="${user_info##*:}"
 
-    echo "==> Atualizando diretorios do usuario com xdg-user-dirs-update..."
+    echo "==> Atualizando diretorios do usuario com xdg-user-dirs-update..." >&2
     if command -v xdg-user-dirs-update >/dev/null 2>&1; then
         if [ "$target_user" != "root" ]; then
             if command -v runuser >/dev/null 2>&1; then
@@ -114,7 +114,7 @@ setup_user_configs() {
     pcmanfm_dir="$target_home/.config/pcmanfm/default"
     mkdir -p "$tint2_dir" "$jgmenu_dir" "$openbox_dir" "$pcmanfm_dir"
 
-    echo "==> Baixando configuracoes do tint2 e jgmenu..."
+    echo "==> Baixando configuracoes do tint2 e jgmenu..." >&2
     wget -qO "$tint2_dir/tint2rc" \
         "https://raw.githubusercontent.com/noia23/debaino/refs/heads/main/tint2/tint2rc"
 
@@ -126,7 +126,7 @@ setup_user_configs() {
         "https://raw.githubusercontent.com/noia23/debaino/refs/heads/main/jgmenu/menu.sh"
     chmod +x "$jgmenu_dir/menu.sh"
 
-    echo "==> Criando autostart do Openbox..."
+    echo "==> Criando autostart do Openbox..." >&2
     cat >"$openbox_dir/autostart" <<'EOF'
 lxpolkit &
 tint2 &
@@ -137,7 +137,7 @@ EOF
 
     wallpaper="$(find_debian_wallpaper)"
     if [ -n "$wallpaper" ]; then
-        echo "==> Aplicando papel de parede padrao do Debian: $wallpaper"
+        echo "==> Aplicando papel de parede padrao do Debian: $wallpaper" >&2
         cat >"$pcmanfm_dir/desktop-items-0.conf" <<EOF
 [*]
 wallpaper_mode=stretch
@@ -211,6 +211,13 @@ setup_papirus_folders() {
     if command -v papirus-folders >/dev/null 2>&1; then
         papirus-folders -C red --theme Papirus-Dark
     fi
+    if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+        for d in /usr/share/icons/*; do
+            if [ -f "$d/index.theme" ]; then
+                gtk-update-icon-cache -q -t -f "$d" || true
+            fi
+        done
+    fi
 }
 
 setup_services() {
@@ -248,9 +255,15 @@ main() {
         desktop-base \
         xdg-user-dirs \
         numix-gtk-theme \
+        gnome-themes-extra \
+        gnome-themes-extra-data \
+        gnome-accessibility-themes \
         papirus-icon-theme \
         hicolor-icon-theme \
+        adwaita-icon-theme \
         gnome-icon-theme \
+        gnome-icon-theme-symbolic \
+        lxde-icon-theme \
         lxappearance \
         firefox-esr \
         network-manager \
