@@ -1,3 +1,4 @@
+```sh
 #!/bin/sh
 set -eu
 
@@ -26,19 +27,16 @@ install_if_available() {
 detect_extra_pkgs() {
     extra_pkgs=""
 
-    # Bateria / ACPI / TLP (notebooks)
     if [ -d /sys/class/power_supply ] && ls /sys/class/power_supply/BAT* >/dev/null 2>&1; then
         extra_pkgs="$extra_pkgs upower acpi tlp"
     elif [ -d /sys/class/power_supply ]; then
         extra_pkgs="$extra_pkgs upower"
     fi
 
-    # Brilho de tela
     if [ -d /sys/class/backlight ] && [ -n "$(ls -A /sys/class/backlight 2>/dev/null || true)" ]; then
         extra_pkgs="$extra_pkgs brightnessctl"
     fi
 
-    # Bluetooth
     if [ -d /sys/class/bluetooth ] && [ -n "$(ls -A /sys/class/bluetooth 2>/dev/null || true)" ]; then
         extra_pkgs="$extra_pkgs blueman"
     elif command -v lspci >/dev/null 2>&1 && lspci | grep -qi bluetooth; then
@@ -66,6 +64,38 @@ resolve_target_user() {
     printf '%s:%s\n' "$target_user" "$target_home"
 }
 
+detect_numix_dark_theme() {
+    for candidate in \
+        "Numix-Dark" \
+        "NumixDark" \
+        "Numix-Solarized-Dark" \
+        "Numix"
+    do
+        if [ -d "/usr/share/themes/$candidate" ]; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+    done
+
+    found="$(find /usr/share/themes -maxdepth 1 -iname "*numix*dark*" -printf '%f\n' 2>/dev/null | head -n 1 || true)"
+    if [ -n "$found" ]; then
+        printf '%s\n' "$found"
+        return 0
+    fi
+
+    printf 'Numix\n'
+}
+
+detect_papirus_icon_theme() {
+    for candidate in "Papirus-Dark" "Papirus"; do
+        if [ -d "/usr/share/icons/$candidate" ]; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+    done
+    printf 'Papirus\n'
+}
+
 find_debian_wallpaper() {
     for candidate in \
         /usr/share/desktop-base/active-wallpaper/wallpaper/contents/images/* \
@@ -84,6 +114,33 @@ find_debian_wallpaper() {
     fi
 }
 
+setup_pt_br_locale() {
+    echo "==> Configurando idioma pt_BR.UTF-8 no sistema..."
+    if [ -f /etc/locale.gen ]; then
+        sed -i 's/^#\s*pt_BR\.UTF-8 UTF-8/pt_BR.UTF-8 UTF-8/' /etc/locale.gen
+        grep -q '^pt_BR\.UTF-8 UTF-8' /etc/locale.gen || echo 'pt_BR.UTF-8 UTF-8' >> /etc/locale.gen
+    fi
+
+    if command -v locale-gen >/dev/null 2>&1; then
+        locale-gen
+    fi
+
+    if command -v update-locale >/dev/null 2>&1; then
+        update-locale LANG=pt_BR.UTF-8 LANGUAGE=pt_BR:pt:en LC_ALL=pt_BR.UTF-8 || true
+    else
+        cat >/etc/default/locale <<'EOF'
+LANG=pt_BR.UTF-8
+LANGUAGE=pt_BR:pt:en
+LC_ALL=pt_BR.UTF-8
+EOF
+    fi
+
+    if [ -f /etc/default/keyboard ]; then
+        sed -i 's/^XKBLAYOUT=.*/XKBLAYOUT="br"/' /etc/default/keyboard || true
+        command -v setupcon >/dev/null 2>&1 && setupcon --force || true
+    fi
+}
+
 setup_xdg_user_dirs() {
     user_info="$(resolve_target_user)"
     target_user="${user_info%%:*}"
@@ -93,17 +150,57 @@ setup_xdg_user_dirs() {
     if command -v xdg-user-dirs-update >/dev/null 2>&1; then
         if [ "$target_user" != "root" ]; then
             if command -v runuser >/dev/null 2>&1; then
-                runuser -u "$target_user" -- env HOME="$target_home" xdg-user-dirs-update || true
+                runuser -u "$target_user" -- env HOME="$target_home" LANG=pt_BR.UTF-8 xdg-user-dirs-update --force || true
             elif command -v su >/dev/null 2>&1; then
-                su -s /bin/sh "$target_user" -c "HOME=\"$target_home\" xdg-user-dirs-update" || true
+                su -s /bin/sh "$target_user" -c "HOME=\"$target_home\" LANG=pt_BR.UTF-8 xdg-user-dirs-update --force" || true
             fi
         else
-            xdg-user-dirs-update || true
+            LANG=pt_BR.UTF-8 xdg-user-dirs-update --force || true
+        fi
+    fi
+}
+
+setup_tint2_calendar() {
+    tint2rc_path="$1"
+
+    if [ ! -f "$tint2rc_path" ]; then
+        return 0
+    fi
+
+    if grep -q '^clock_lclick_command' "$tint2rc_path"; then
+        sed -i 's|^clock_lclick_command.*|clock_lclick_command = gsimplecal|' "$tint2rc_path"
+    else
+        printf '\nclock_lclick_command = gsimplecal\n' >> "$tint2rc_path"
+    fi
+}
+
+setup_openbox_theme() {
+    openbox_dir="$1"
+    gtk_theme="$2"
+    rc_path="$openbox_dir/rc.xml"
+
+    if [ -f /etc/xdg/openbox/rc.xml ] && [ ! -f "$rc_path" ]; then
+        cp /etc/xdg/openbox/rc.xml "$rc_path"
+    fi
+
+    if [ -f "$rc_path" ]; then
+        if grep -q '<theme>' "$rc_path"; then
+            awk -v theme="$gtk_theme" '
+                /<theme>/ { in_theme=1; print; next }
+                /<\/theme>/ { in_theme=0; print; next }
+                in_theme && /<name>/ {
+                    sub(/<name>[^<]*<\/name>/, "<name>" theme "</name>")
+                }
+                { print }
+            ' "$rc_path" > "$rc_path.tmp" && mv "$rc_path.tmp" "$rc_path"
         fi
     fi
 }
 
 setup_user_configs() {
+    gtk_theme="$1"
+    icon_theme="$2"
+
     user_info="$(resolve_target_user)"
     target_user="${user_info%%:*}"
     target_home="${user_info##*:}"
@@ -112,11 +209,14 @@ setup_user_configs() {
     jgmenu_dir="$target_home/.config/jgmenu"
     openbox_dir="$target_home/.config/openbox"
     pcmanfm_dir="$target_home/.config/pcmanfm/default"
-    mkdir -p "$tint2_dir" "$jgmenu_dir" "$openbox_dir" "$pcmanfm_dir"
+    gtk3_dir="$target_home/.config/gtk-3.0"
+    gtk4_dir="$target_home/.config/gtk-4.0"
+    mkdir -p "$tint2_dir" "$jgmenu_dir" "$openbox_dir" "$pcmanfm_dir" "$gtk3_dir" "$gtk4_dir"
 
     echo "==> Baixando configuracoes do tint2 e jgmenu..." >&2
     wget -qO "$tint2_dir/tint2rc" \
         "https://raw.githubusercontent.com/noia23/debaino/refs/heads/main/tint2/tint2rc"
+    setup_tint2_calendar "$tint2_dir/tint2rc"
 
     wget -qO "$jgmenu_dir/append.csv" \
         "https://raw.githubusercontent.com/noia23/debaino/refs/heads/main/jgmenu/append.csv"
@@ -125,6 +225,40 @@ setup_user_configs() {
     wget -qO "$jgmenu_dir/menu.sh" \
         "https://raw.githubusercontent.com/noia23/debaino/refs/heads/main/jgmenu/menu.sh"
     chmod +x "$jgmenu_dir/menu.sh"
+
+    echo "==> Aplicando tema $gtk_theme (escuro) e icones $icon_theme para o usuario..." >&2
+    cat >"$target_home/.gtkrc-2.0" <<EOF
+gtk-theme-name="$gtk_theme"
+gtk-icon-theme-name="$icon_theme"
+gtk-font-name="Noto Sans 10"
+gtk-button-images=1
+gtk-menu-images=1
+EOF
+
+    cat >"$gtk3_dir/settings.ini" <<EOF
+[Settings]
+gtk-theme-name=$gtk_theme
+gtk-icon-theme-name=$icon_theme
+gtk-font-name=Noto Sans 10
+gtk-application-prefer-dark-theme=1
+EOF
+
+    cat >"$gtk4_dir/settings.ini" <<EOF
+[Settings]
+gtk-theme-name=$gtk_theme
+gtk-icon-theme-name=$icon_theme
+gtk-font-name=Noto Sans 10
+gtk-application-prefer-dark-theme=1
+EOF
+
+    cat >"$openbox_dir/environment" <<EOF
+export LANG=pt_BR.UTF-8
+export LANGUAGE=pt_BR:pt:en
+export LC_ALL=pt_BR.UTF-8
+export GTK_THEME=$gtk_theme
+EOF
+
+    setup_openbox_theme "$openbox_dir" "$gtk_theme"
 
     echo "==> Criando autostart do Openbox..." >&2
     cat >"$openbox_dir/autostart" <<'EOF'
@@ -160,43 +294,55 @@ EOF
             "$tint2_dir" \
             "$jgmenu_dir" \
             "$openbox_dir" \
-            "$target_home/.config/pcmanfm"
+            "$target_home/.config/pcmanfm" \
+            "$gtk3_dir" \
+            "$gtk4_dir" \
+            "$target_home/.gtkrc-2.0"
     fi
 
     printf '%s\n' "$wallpaper"
 }
 
 setup_display_and_boot() {
-    wallpaper="${1:-}"
+    gtk_theme="$1"
+    icon_theme="$2"
+    wallpaper="${3:-}"
 
-    echo "==> Configurando LightDM (tema Numix e lista de usuarios)..."
-    mkdir -p /etc/lightdm/lightdm-gtk-greeter.conf.d
+    echo "==> Configurando LightDM ($gtk_theme, $icon_theme e lista de usuarios)..."
+    mkdir -p /etc/lightdm/lightdm-gtk-greeter.conf.d /etc/lightdm/lightdm.conf.d
+
     if [ -n "$wallpaper" ]; then
         cat >/etc/lightdm/lightdm-gtk-greeter.conf.d/99-numix.conf <<EOF
 [greeter]
-theme-name = Numix
-icon-theme-name = Papirus-Dark
+theme-name = $gtk_theme
+icon-theme-name = $icon_theme
 background = $wallpaper
+hide-user-list = false
 EOF
     else
-        cat >/etc/lightdm/lightdm-gtk-greeter.conf.d/99-numix.conf <<'EOF'
+        cat >/etc/lightdm/lightdm-gtk-greeter.conf.d/99-numix.conf <<EOF
 [greeter]
-theme-name = Numix
-icon-theme-name = Papirus-Dark
+theme-name = $gtk_theme
+icon-theme-name = $icon_theme
+hide-user-list = false
 EOF
     fi
 
     if [ -f /etc/lightdm/lightdm-gtk-greeter.conf ]; then
-        sed -i 's/^#\?theme-name=.*/theme-name = Numix/' /etc/lightdm/lightdm-gtk-greeter.conf || true
-        sed -i 's/^#\?icon-theme-name=.*/icon-theme-name = Papirus-Dark/' /etc/lightdm/lightdm-gtk-greeter.conf || true
+        sed -i "s/^#\?theme-name=.*/theme-name = $gtk_theme/" /etc/lightdm/lightdm-gtk-greeter.conf || true
+        sed -i "s/^#\?icon-theme-name=.*/icon-theme-name = $icon_theme/" /etc/lightdm/lightdm-gtk-greeter.conf || true
+        sed -i "s/^#\?hide-user-list=.*/hide-user-list = false/" /etc/lightdm/lightdm-gtk-greeter.conf || true
     fi
 
-    if [ -d /etc/lightdm/lightdm.conf.d ]; then
-        cat >/etc/lightdm/lightdm.conf.d/50-greeter-users.conf <<'EOF'
+    cat >/etc/lightdm/lightdm.conf.d/50-greeter-users.conf <<'EOF'
 [Seat:*]
 greeter-session=lightdm-gtk-greeter
 greeter-hide-users=false
 EOF
+
+    if [ -f /etc/lightdm/lightdm.conf ]; then
+        sed -i 's/^#\?greeter-session=.*/greeter-session=lightdm-gtk-greeter/' /etc/lightdm/lightdm.conf || true
+        sed -i 's/^#\?greeter-hide-users=.*/greeter-hide-users=false/' /etc/lightdm/lightdm.conf || true
     fi
 
     echo "==> Configurando Plymouth (tema spinfinity)..."
@@ -206,10 +352,10 @@ EOF
 }
 
 setup_papirus_folders() {
-    echo "==> Instalando papirus-folders e aplicando cor vermelha no Papirus-Dark (sem remover temas padrao)..."
+    echo "==> Instalando papirus-folders e aplicando cor vermelha no Papirus-Dark..."
     wget -qO- "https://raw.githubusercontent.com/PapirusDevelopmentTeam/papirus-folders/master/install.sh" | sh
     if command -v papirus-folders >/dev/null 2>&1; then
-        papirus-folders -C red --theme Papirus-Dark
+        papirus-folders -C red --theme Papirus-Dark || true
     fi
     if command -v gtk-update-icon-cache >/dev/null 2>&1; then
         for d in /usr/share/icons/*; do
@@ -238,6 +384,9 @@ main() {
     apt-get update
 
     install_if_available \
+        locales \
+        console-setup \
+        keyboard-configuration \
         xorg \
         lightdm \
         lightdm-gtk-greeter \
@@ -266,6 +415,7 @@ main() {
         lxde-icon-theme \
         lxappearance \
         firefox-esr \
+        firefox-esr-l10n-pt-br \
         network-manager \
         network-manager-gnome \
         pipewire \
@@ -308,7 +458,6 @@ main() {
         e2fsprogs \
         btrfs-progs \
         xfsprogs \
-        gparted \
         cups \
         cups-client \
         cups-bsd \
@@ -326,13 +475,20 @@ main() {
         install_if_available $extra_pkgs
     fi
 
+    setup_pt_br_locale
     setup_xdg_user_dirs
-    wallpaper="$(setup_user_configs)"
-    setup_display_and_boot "$wallpaper"
+
+    gtk_theme="$(detect_numix_dark_theme)"
+    icon_theme="$(detect_papirus_icon_theme)"
+
+    wallpaper="$(setup_user_configs "$gtk_theme" "$icon_theme")"
+    setup_display_and_boot "$gtk_theme" "$icon_theme" "$wallpaper"
     setup_papirus_folders
     setup_services
 
-    echo "==> Concluido! Reinicie o sistema para aplicar LightDM e Plymouth."
+    echo "==> Concluido! Reinicie o sistema para aplicar idioma pt_BR, tema escuro, LightDM e Plymouth."
 }
 
 main "$@"
+
+```
