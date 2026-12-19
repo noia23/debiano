@@ -1,0 +1,55 @@
+stay_alive          = 0
+hide_on_startup     = 0
+csv_cmd             = ~/.config/jgmenu/menu.sh
+tint2_look          = 0
+position_mode       = fixed
+menu_margin_x       = 0
+menu_margin_y       = 38
+menu_width          = 230
+menu_padding_top    = 4
+menu_padding_right  = 4
+menu_padding_bottom = 4
+menu_padding_left   = 4
+menu_radius         = 0
+menu_border         = 1
+menu_halign         = left
+menu_valign         = bottom
+
+sub_spacing_x       = 0
+sub_padding_top     = 4
+sub_padding_right   = 4
+sub_padding_bottom  = 4
+sub_padding_left    = 4
+
+item_margin_x       = 0
+item_margin_y       = 1
+item_height         = 30
+item_padding_x      = 8
+item_radius         = 0
+item_border         = 0
+item_halign         = left
+
+sep_height          = 6
+sep_halign          = left
+sep_markup          =
+
+font                = Sans 11
+icon_size           = 20
+icon_text_spacing   = 8
+icon_theme          = Papirus-Dark
+icon_theme_fallback = Papirus
+
+arrow_string        = ›
+arrow_width         = 12
+
+color_menu_bg       = #2d2d2d 100
+color_menu_border   = #535353 100
+color_norm_bg       = #2d2d2d 0
+color_norm_fg       = #dcdcdc 100
+color_sel_bg        = #3d3d3d 100
+color_sel_fg        = #dedede 100
+color_sel_border    = #d64937 100
+color_sep_fg        = #535353 100
+color_title_bg      = #2d2d2d 100
+color_title_fg      = #d64937 100
+color_title_border  = #535353 100
