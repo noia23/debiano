@@ -63,26 +63,21 @@ resolve_target_user() {
     printf '%s:%s\n' "$target_user" "$target_home"
 }
 
-detect_numix_dark_theme() {
-    for candidate in \
-        "Numix-Dark" \
-        "NumixDark" \
-        "Numix-Solarized-Dark" \
-        "Numix"
-    do
+detect_orchis_theme() {
+    for candidate in "Orchis" "Orchis-Light" "Orchis-Dark"; do
         if [ -d "/usr/share/themes/$candidate" ]; then
             printf '%s\n' "$candidate"
             return 0
         fi
     done
 
-    found="$(find /usr/share/themes -maxdepth 1 -iname "*numix*dark*" -printf '%f\n' 2>/dev/null | head -n 1 || true)"
+    found="$(find /usr/share/themes -maxdepth 1 -iname "*orchis*" -printf '%f\n' 2>/dev/null | head -n 1 || true)"
     if [ -n "$found" ]; then
         printf '%s\n' "$found"
         return 0
     fi
 
-    printf 'Numix\n'
+    printf 'Orchis\n'
 }
 
 detect_papirus_icon_theme() {
@@ -183,18 +178,45 @@ setup_openbox_theme() {
         cp /etc/xdg/openbox/rc.xml "$rc_path"
     fi
 
-    if [ -f "$rc_path" ]; then
-        if grep -q '<theme>' "$rc_path"; then
-            awk -v theme="$gtk_theme" '
-                /<theme>/ { in_theme=1; print; next }
-                /<\/theme>/ { in_theme=0; print; next }
-                in_theme && /<name>/ {
-                    sub(/<name>[^<]*<\/name>/, "<name>" theme "</name>")
-                }
-                { print }
-            ' "$rc_path" > "$rc_path.tmp" && mv "$rc_path.tmp" "$rc_path"
-        fi
+    if [ -f "$rc_path" ] && grep -q '<theme>' "$rc_path"; then
+        awk -v theme="$gtk_theme" '
+            /<theme>/ { in_theme=1; print; next }
+            /<\/theme>/ { in_theme=0; print; next }
+            in_theme && /<name>/ {
+                sub(/<name>[^<]*<\/name>/, "<name>" theme "</name>")
+            }
+            { print }
+        ' "$rc_path" > "$rc_path.tmp" && mv "$rc_path.tmp" "$rc_path"
     fi
+}
+
+setup_screenlayout_scripts() {
+    target_home="$1"
+    screenlayout_dir="$target_home/.screenlayout"
+    mkdir -p "$screenlayout_dir"
+
+    # Script salvo pelo arandr (se o usuario salvar em ~/.screenlayout/monitor.sh, sera reaplicado)
+    if [ ! -f "$screenlayout_dir/monitor.sh" ]; then
+        cat >"$screenlayout_dir/monitor.sh" <<'EOF'
+#!/bin/sh
+# Salve sua resolucao via arandr em ~/.screenlayout/monitor.sh para persistir na sessao.
+if command -v xrandr >/dev/null 2>&1; then
+    xrandr --auto
+fi
+EOF
+    fi
+    chmod +x "$screenlayout_dir/monitor.sh"
+
+    # Script global usado pelo LightDM na tela de login
+    cat >/usr/local/bin/lightdm-screenlayout.sh <<'EOF'
+#!/bin/sh
+if [ -x /etc/X11/Xsession.d/monitor.sh ]; then
+    /etc/X11/Xsession.d/monitor.sh
+elif command -v xrandr >/dev/null 2>&1; then
+    xrandr --auto
+fi
+EOF
+    chmod +x /usr/local/bin/lightdm-screenlayout.sh
 }
 
 setup_user_configs() {
@@ -226,7 +248,7 @@ setup_user_configs() {
         "https://raw.githubusercontent.com/noia23/debaino/refs/heads/main/jgmenu/menu.sh"
     chmod +x "$jgmenu_dir/menu.sh"
 
-    echo "==> Aplicando tema $gtk_theme (escuro) e icones $icon_theme para o usuario..." >&2
+    echo "==> Aplicando tema $gtk_theme e icones $icon_theme para o usuario..." >&2
     cat >"$target_home/.gtkrc-2.0" <<EOF
 gtk-theme-name="$gtk_theme"
 gtk-icon-theme-name="$icon_theme"
@@ -240,7 +262,6 @@ EOF
 gtk-theme-name=$gtk_theme
 gtk-icon-theme-name=$icon_theme
 gtk-font-name=Noto Sans 10
-gtk-application-prefer-dark-theme=1
 EOF
 
     cat >"$gtk4_dir/settings.ini" <<EOF
@@ -248,20 +269,22 @@ EOF
 gtk-theme-name=$gtk_theme
 gtk-icon-theme-name=$icon_theme
 gtk-font-name=Noto Sans 10
-gtk-application-prefer-dark-theme=1
 EOF
 
-    cat >"$openbox_dir/environment" <<EOF
+    cat >"$openbox_dir/environment" <<'EOF'
 export LANG=pt_BR.UTF-8
 export LANGUAGE=pt_BR:pt:en
 export LC_ALL=pt_BR.UTF-8
-export GTK_THEME=$gtk_theme
 EOF
 
     setup_openbox_theme "$openbox_dir" "$gtk_theme"
+    setup_screenlayout_scripts "$target_home"
 
     echo "==> Criando autostart do Openbox..." >&2
     cat >"$openbox_dir/autostart" <<'EOF'
+if [ -x "$HOME/.screenlayout/monitor.sh" ]; then
+    "$HOME/.screenlayout/monitor.sh"
+fi
 lxpolkit &
 tint2 &
 pcmanfm --desktop &
@@ -271,7 +294,7 @@ EOF
 
     wallpaper="$(find_debian_wallpaper)"
     if [ -n "$wallpaper" ]; then
-        echo "==> Aplicando papel de parede padrao do Debian: $wallpaper" >&2
+        echo "==> Aplicando papel de parede: $wallpaper" >&2
         cat >"$pcmanfm_dir/desktop-items-0.conf" <<EOF
 [*]
 wallpaper_mode=stretch
@@ -286,7 +309,7 @@ show_trash=1
 show_mounts=1
 EOF
     else
-        echo "==> Aviso: papel de parede padrao do Debian nao encontrado em /usr/share." >&2
+        echo "==> Aviso: papel de parede nao encontrado em /usr/share." >&2
     fi
 
     if [ "$target_user" != "root" ]; then
@@ -297,7 +320,8 @@ EOF
             "$target_home/.config/pcmanfm" \
             "$gtk3_dir" \
             "$gtk4_dir" \
-            "$target_home/.gtkrc-2.0"
+            "$target_home/.gtkrc-2.0" \
+            "$target_home/.screenlayout"
     fi
 
     printf '%s\n' "$wallpaper"
@@ -308,11 +332,11 @@ setup_display_and_boot() {
     icon_theme="$2"
     wallpaper="${3:-}"
 
-    echo "==> Configurando LightDM ($gtk_theme, $icon_theme e lista de usuarios)..."
+    echo "==> Configurando LightDM ($gtk_theme, $icon_theme, resolucao e lista de usuarios)..."
     mkdir -p /etc/lightdm/lightdm-gtk-greeter.conf.d /etc/lightdm/lightdm.conf.d
 
     if [ -n "$wallpaper" ]; then
-        cat >/etc/lightdm/lightdm-gtk-greeter.conf.d/99-numix.conf <<EOF
+        cat >/etc/lightdm/lightdm-gtk-greeter.conf.d/99-orchis.conf <<EOF
 [greeter]
 theme-name = $gtk_theme
 icon-theme-name = $icon_theme
@@ -320,7 +344,7 @@ background = $wallpaper
 hide-user-list = false
 EOF
     else
-        cat >/etc/lightdm/lightdm-gtk-greeter.conf.d/99-numix.conf <<EOF
+        cat >/etc/lightdm/lightdm-gtk-greeter.conf.d/99-orchis.conf <<EOF
 [greeter]
 theme-name = $gtk_theme
 icon-theme-name = $icon_theme
@@ -340,6 +364,11 @@ greeter-session=lightdm-gtk-greeter
 greeter-hide-users=false
 EOF
 
+    cat >/etc/lightdm/lightdm.conf.d/60-resolution.conf <<'EOF'
+[Seat:*]
+display-setup-script=/usr/local/bin/lightdm-screenlayout.sh
+EOF
+
     if [ -f /etc/lightdm/lightdm.conf ]; then
         sed -i 's/^#\?greeter-session=.*/greeter-session=lightdm-gtk-greeter/' /etc/lightdm/lightdm.conf || true
         sed -i 's/^#\?greeter-hide-users=.*/greeter-hide-users=false/' /etc/lightdm/lightdm.conf || true
@@ -351,12 +380,19 @@ EOF
     fi
 }
 
-setup_papirus_folders() {
-    echo "==> Instalando papirus-folders e aplicando cor vermelha no Papirus-Dark..."
-    wget -qO- "https://raw.githubusercontent.com/PapirusDevelopmentTeam/papirus-folders/master/install.sh" | sh
-    if command -v papirus-folders >/dev/null 2>&1; then
-        papirus-folders -C red --theme Papirus-Dark || true
+setup_services() {
+    echo "==> Habilitando servicos..."
+    systemctl enable --now cups avahi-daemon NetworkManager || true
+
+    # Garante que o NetworkManager gerencie interfaces se o /etc/network/interfaces estiver vazio
+    if [ -f /etc/NetworkManager/NetworkManager.conf ] && ! grep -q '^\[ifupdown\]' /etc/NetworkManager/NetworkManager.conf; then
+        cat >>/etc/NetworkManager/NetworkManager.conf <<'EOF'
+
+[ifupdown]
+managed=true
+EOF
     fi
+
     if command -v gtk-update-icon-cache >/dev/null 2>&1; then
         for d in /usr/share/icons/*; do
             if [ -f "$d/index.theme" ]; then
@@ -364,12 +400,6 @@ setup_papirus_folders() {
             fi
         done
     fi
-}
-
-setup_services() {
-    echo "==> Habilitando servicos..."
-    systemctl enable --now cups avahi-daemon
-    systemctl enable NetworkManager || true
 }
 
 main() {
@@ -387,7 +417,10 @@ main() {
         locales \
         console-setup \
         keyboard-configuration \
+        dbus-x11 \
         xorg \
+        x11-xserver-utils \
+        arandr \
         lightdm \
         lightdm-gtk-greeter \
         plymouth \
@@ -403,16 +436,10 @@ main() {
         gvfs-backends \
         desktop-base \
         xdg-user-dirs \
-        numix-gtk-theme \
-        gnome-themes-extra \
-        gnome-themes-extra-data \
-        gnome-accessibility-themes \
+        orchis-gtk-theme \
         papirus-icon-theme \
         hicolor-icon-theme \
         adwaita-icon-theme \
-        gnome-icon-theme \
-        gnome-icon-theme-symbolic \
-        lxde-icon-theme \
         lxappearance \
         firefox-esr \
         firefox-esr-l10n-pt-br \
@@ -478,15 +505,14 @@ main() {
     setup_pt_br_locale
     setup_xdg_user_dirs
 
-    gtk_theme="$(detect_numix_dark_theme)"
+    gtk_theme="$(detect_orchis_theme)"
     icon_theme="$(detect_papirus_icon_theme)"
 
     wallpaper="$(setup_user_configs "$gtk_theme" "$icon_theme")"
     setup_display_and_boot "$gtk_theme" "$icon_theme" "$wallpaper"
-    setup_papirus_folders
     setup_services
 
-    echo "==> Concluido! Reinicie o sistema para aplicar idioma pt_BR, tema escuro, LightDM e Plymouth."
+    echo "==> Concluido! Reinicie o sistema para aplicar idioma pt_BR, Orchis, resolucao, LightDM e Plymouth."
 }
 
 main "$@"
