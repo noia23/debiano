@@ -1,4 +1,3 @@
-```sh
 #!/bin/sh
 set -eu
 
@@ -6,6 +5,7 @@ install_if_available() {
     avail_pkgs=""
     missing_pkgs=""
 
+    echo "==> Verificando disponibilidade dos pacotes no APT..." >&2
     for pkg in "$@"; do
         if apt-cache show "$pkg" >/dev/null 2>&1; then
             avail_pkgs="$avail_pkgs $pkg"
@@ -19,8 +19,9 @@ install_if_available() {
     fi
 
     if [ -n "$avail_pkgs" ]; then
+        echo "==> Instalando pacotes:$avail_pkgs" >&2
         # shellcheck disable=SC2086
-        apt-get install -y --no-install-recommends $avail_pkgs
+        apt install -y --no-install-recommends $avail_pkgs
     fi
 }
 
@@ -111,7 +112,7 @@ find_debian_wallpaper() {
 }
 
 setup_pt_br_locale() {
-    echo "==> Configurando idioma pt_BR.UTF-8 no sistema..."
+    echo "==> Configurando idioma pt_BR.UTF-8 no sistema..." >&2
     if [ -f /etc/locale.gen ]; then
         sed -i 's/^#\s*pt_BR\.UTF-8 UTF-8/pt_BR.UTF-8 UTF-8/' /etc/locale.gen
         grep -q '^pt_BR\.UTF-8 UTF-8' /etc/locale.gen || echo 'pt_BR.UTF-8 UTF-8' >> /etc/locale.gen
@@ -197,7 +198,6 @@ setup_screenlayout_scripts() {
     lightdm_x_dir="/etc/X11/lightdm"
     mkdir -p "$screenlayout_dir" "$lightdm_x_dir"
 
-    # Script salvo pelo arandr (se o usuario salvar em ~/.screenlayout/monitor.sh, sera reaplicado)
     if [ ! -f "$screenlayout_dir/monitor.sh" ]; then
         cat >"$screenlayout_dir/monitor.sh" <<'EOF'
 #!/bin/sh
@@ -209,7 +209,6 @@ EOF
     fi
     chmod +x "$screenlayout_dir/monitor.sh"
 
-    # Copia para /etc/X11/lightdm/monitor.sh para o LightDM aplicar na tela de login sem falhar se ausente
     cp "$screenlayout_dir/monitor.sh" "$lightdm_x_dir/monitor.sh"
     chmod +x "$lightdm_x_dir/monitor.sh"
 }
@@ -231,15 +230,15 @@ setup_user_configs() {
     mkdir -p "$tint2_dir" "$jgmenu_dir" "$openbox_dir" "$pcmanfm_dir" "$gtk3_dir" "$gtk4_dir"
 
     echo "==> Baixando configuracoes do tint2 e jgmenu..." >&2
-    wget -qO "$tint2_dir/tint2rc" \
+    wget -O "$tint2_dir/tint2rc" \
         "https://raw.githubusercontent.com/noia23/debaino/refs/heads/main/tint2/tint2rc"
     setup_tint2_calendar "$tint2_dir/tint2rc"
 
-    wget -qO "$jgmenu_dir/append.csv" \
+    wget -O "$jgmenu_dir/append.csv" \
         "https://raw.githubusercontent.com/noia23/debaino/refs/heads/main/jgmenu/append.csv"
-    wget -qO "$jgmenu_dir/jgmenurc" \
+    wget -O "$jgmenu_dir/jgmenurc" \
         "https://raw.githubusercontent.com/noia23/debaino/refs/heads/main/jgmenu/jgmenurc"
-    wget -qO "$jgmenu_dir/menu.sh" \
+    wget -O "$jgmenu_dir/menu.sh" \
         "https://raw.githubusercontent.com/noia23/debaino/refs/heads/main/jgmenu/menu.sh"
     chmod +x "$jgmenu_dir/menu.sh"
 
@@ -327,7 +326,7 @@ setup_display_and_boot() {
     icon_theme="$2"
     wallpaper="${3:-}"
 
-    echo "==> Configurando LightDM ($gtk_theme, $icon_theme, resolucao e lista de usuarios)..."
+    echo "==> Configurando LightDM ($gtk_theme, $icon_theme, resolucao e lista de usuarios)..." >&2
     mkdir -p /etc/lightdm/lightdm-gtk-greeter.conf.d /etc/lightdm/lightdm.conf.d
 
     if [ -n "$wallpaper" ]; then
@@ -371,14 +370,14 @@ EOF
         sed -i 's/^#\?greeter-hide-users=.*/greeter-hide-users=false/' /etc/lightdm/lightdm.conf || true
     fi
 
-    echo "==> Configurando Plymouth (tema spinfinity)..."
+    echo "==> Configurando Plymouth (tema spinfinity)..." >&2
     if command -v plymouth-set-default-theme >/dev/null 2>&1; then
         plymouth-set-default-theme -R spinfinity || plymouth-set-default-theme spinfinity
     fi
 }
 
 setup_services() {
-    echo "==> Habilitando servicos..."
+    echo "==> Habilitando servicos..." >&2
     systemctl enable --now cups avahi-daemon NetworkManager || true
 
     if [ -f /etc/NetworkManager/NetworkManager.conf ] && ! grep -q '^\[ifupdown\]' /etc/NetworkManager/NetworkManager.conf; then
@@ -400,14 +399,14 @@ EOF
 
 main() {
     if [ "$(id -u)" -ne 0 ]; then
-        echo "Execute com sudo ou como root (ex.: wget -qO- \"URL\" | sudo sh)." >&2
+        echo "Execute com sudo ou como root (ex.: wget -O- \"URL\" | sudo sh)." >&2
         exit 1
     fi
 
     export DEBIAN_FRONTEND=noninteractive
 
-    echo "==> Atualizando indices do APT..."
-    apt-get update
+    echo "==> Atualizando indices do APT..." >&2
+    apt update
 
     install_if_available \
         locales \
@@ -493,7 +492,7 @@ main() {
 
     extra_pkgs="$(detect_extra_pkgs)"
     if [ -n "$extra_pkgs" ]; then
-        echo "==> Instalando pacotes detectados para o hardware:$extra_pkgs"
+        echo "==> Instalando pacotes detectados para o hardware:$extra_pkgs" >&2
         # shellcheck disable=SC2086
         install_if_available $extra_pkgs
     fi
@@ -508,9 +507,7 @@ main() {
     setup_display_and_boot "$gtk_theme" "$icon_theme" "$wallpaper"
     setup_services
 
-    echo "==> Concluido! Reinicie o sistema para aplicar idioma pt_BR, Orchis, resolucao, LightDM e Plymouth."
+    echo "==> Concluido! Reinicie o sistema para aplicar idioma pt_BR, Orchis, resolucao, LightDM e Plymouth." >&2
 }
 
 main "$@"
-
-```
