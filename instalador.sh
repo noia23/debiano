@@ -1,3 +1,4 @@
+```sh
 #!/bin/sh
 set -eu
 
@@ -193,7 +194,8 @@ setup_openbox_theme() {
 setup_screenlayout_scripts() {
     target_home="$1"
     screenlayout_dir="$target_home/.screenlayout"
-    mkdir -p "$screenlayout_dir"
+    lightdm_x_dir="/etc/X11/lightdm"
+    mkdir -p "$screenlayout_dir" "$lightdm_x_dir"
 
     # Script salvo pelo arandr (se o usuario salvar em ~/.screenlayout/monitor.sh, sera reaplicado)
     if [ ! -f "$screenlayout_dir/monitor.sh" ]; then
@@ -207,16 +209,9 @@ EOF
     fi
     chmod +x "$screenlayout_dir/monitor.sh"
 
-    # Script global usado pelo LightDM na tela de login
-    cat >/usr/local/bin/lightdm-screenlayout.sh <<'EOF'
-#!/bin/sh
-if [ -x /etc/X11/Xsession.d/monitor.sh ]; then
-    /etc/X11/Xsession.d/monitor.sh
-elif command -v xrandr >/dev/null 2>&1; then
-    xrandr --auto
-fi
-EOF
-    chmod +x /usr/local/bin/lightdm-screenlayout.sh
+    # Copia para /etc/X11/lightdm/monitor.sh para o LightDM aplicar na tela de login sem falhar se ausente
+    cp "$screenlayout_dir/monitor.sh" "$lightdm_x_dir/monitor.sh"
+    chmod +x "$lightdm_x_dir/monitor.sh"
 }
 
 setup_user_configs() {
@@ -364,10 +359,12 @@ greeter-session=lightdm-gtk-greeter
 greeter-hide-users=false
 EOF
 
-    cat >/etc/lightdm/lightdm.conf.d/60-resolution.conf <<'EOF'
+    if [ -x /etc/X11/lightdm/monitor.sh ]; then
+        cat >/etc/lightdm/lightdm.conf.d/60-resolution.conf <<'EOF'
 [Seat:*]
-display-setup-script=/usr/local/bin/lightdm-screenlayout.sh
+display-setup-script=/etc/X11/lightdm/monitor.sh
 EOF
+    fi
 
     if [ -f /etc/lightdm/lightdm.conf ]; then
         sed -i 's/^#\?greeter-session=.*/greeter-session=lightdm-gtk-greeter/' /etc/lightdm/lightdm.conf || true
@@ -384,7 +381,6 @@ setup_services() {
     echo "==> Habilitando servicos..."
     systemctl enable --now cups avahi-daemon NetworkManager || true
 
-    # Garante que o NetworkManager gerencie interfaces se o /etc/network/interfaces estiver vazio
     if [ -f /etc/NetworkManager/NetworkManager.conf ] && ! grep -q '^\[ifupdown\]' /etc/NetworkManager/NetworkManager.conf; then
         cat >>/etc/NetworkManager/NetworkManager.conf <<'EOF'
 
@@ -516,3 +512,5 @@ main() {
 }
 
 main "$@"
+
+```
