@@ -1,4 +1,4 @@
-# debaino
+# Sobre
 Scripts para configurar o debian no meu gosto
 
 E estou tentando aprender como funciona as coisas no Linux,
