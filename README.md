@@ -10,8 +10,8 @@ por isso a opção de usar o Debian, e ir configurando somente com as coisas bas
 comando para executar:
 
 e o Debian 13 vier com sudo instalado:
-wget -qO- "https://raw.githubusercontent.com/SEU_USUARIO/SEU_REPO/main/install-debaino.sh" | sudo sh
+wget -qO- "https://raw.githubusercontent.com/noia23/debiano/refs/heads/main/instalador.sh" | sudo sh
 
 
 e o Debian 13 vier sem sudo instalado (só root):
-su -c 'wget -qO- "https://raw.githubusercontent.com/SEU_USUARIO/SEU_REPO/main/install-debaino.sh" | sh'
+su -c 'wget -qO- "https://raw.githubusercontent.com/noia23/debiano/refs/heads/main/instalador.sh" | sh'
