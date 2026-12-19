@@ -1,4 +1,3 @@
-```sh
 #!/bin/sh
 set -eu
 
@@ -98,6 +97,7 @@ detect_papirus_icon_theme() {
 
 find_debian_wallpaper() {
     for candidate in \
+        /usr/share/images/desktop-base/login-background.svg \
         /usr/share/desktop-base/active-wallpaper/wallpaper/contents/images/* \
         /usr/share/desktop-base/*/wallpaper/*.* \
         /usr/share/backgrounds/debian*/*.* \
@@ -490,5 +490,3 @@ main() {
 }
 
 main "$@"
-
-```
