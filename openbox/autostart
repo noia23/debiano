@@ -5,3 +5,5 @@ pcmanfm --desktop &
 nm-applet &
 
 volumeicon &
+
+gsimplecal &
