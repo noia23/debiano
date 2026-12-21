@@ -1,5 +1,5 @@
 #-------------------------------------
-# Backgrounds (Pure Black / Monochrome)
+# Backgrounds (Pure Black / Monochrome + Accent Blue)
 #-------------------------------------
 # Fundo 1: Painel principal
 rounded = 0
@@ -53,18 +53,18 @@ border_color_hover = #737373 100
 background_color_pressed = #1c1c1c 100
 border_color_pressed = #525252 100
 
-# Fundo 5: Botão do Menu (preto com hover/pressed em grafite escuro)
+# Fundo 5: Botão do Menu (azul escuro sóbrio com hover cobalto)
 rounded = 4
 border_width = 1
 border_sides = TBLR
 border_content_tint_weight = 0
 background_content_tint_weight = 0
-background_color = #000000 100
-border_color = #262626 100
-background_color_hover = #1a1a1a 100
-border_color_hover = #404040 100
-background_color_pressed = #111111 100
-border_color_pressed = #333333 100
+background_color = #0f2942 100
+border_color = #1e4976 100
+background_color_hover = #163b5e 100
+border_color_hover = #3b82f6 100
+background_color_pressed = #0b1d30 100
+border_color_pressed = #2563eb 100
 
 # Fundo 6: Área da lista de programas (preto sem bordas)
 rounded = 0
@@ -120,7 +120,7 @@ taskbar_hide_different_desktop = 0
 taskbar_always_show_all_desktop_tasks = 0
 taskbar_name_padding = 4 2
 taskbar_name_background_id = 0
-taskbar_name_active_background_id = 0
+task_name_active_background_id = 0
 taskbar_name_font_color = #b5b5b5 100
 taskbar_name_active_font_color = #e5e5e5 100
 taskbar_distribute_size = 0
