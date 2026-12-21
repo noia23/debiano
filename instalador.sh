@@ -171,9 +171,49 @@ setup_tint2_calendar() {
     fi
 }
 
+install_blackfate_openbox_theme() {
+    target_home="$1"
+    theme_dir="$target_home/.themes/blackfate/openbox-3"
+    api_url="https://api.github.com/repos/noia23/debaino/contents/blackfate/openbox-3?ref=main"
+    raw_base="https://raw.githubusercontent.com/noia23/debaino/refs/heads/main/blackfate/openbox-3"
+
+    mkdir -p "$theme_dir"
+    echo "==> Baixando tema blackfate para o Openbox..." >&2
+
+    downloaded=0
+    if command -v python3 >/dev/null 2>&1; then
+        api_json="$(wget -qO- "$api_url" 2>/dev/null || true)"
+        if [ -n "$api_json" ]; then
+            entries="$(printf '%s' "$api_json" | python3 -c '
+import json, sys
+try:
+    data = json.load(sys.stdin)
+    if isinstance(data, list):
+        for item in data:
+            if item.get("type") == "file" and item.get("download_url"):
+                print(item["name"] + "\t" + item["download_url"])
+except Exception:
+    pass
+' 2>/dev/null || true)"
+            if [ -n "$entries" ]; then
+                printf '%s\n' "$entries" | while IFS='	' read -r name url; do
+                    if [ -n "$name" ] && [ -n "$url" ]; then
+                        wget -O "$theme_dir/$name" "$url" && downloaded=1 || true
+                    fi
+                done
+                downloaded=1
+            fi
+        fi
+    fi
+
+    if [ "$downloaded" -eq 0 ] || [ ! -f "$theme_dir/themerc" ]; then
+        wget -O "$theme_dir/themerc" "$raw_base/themerc" || true
+    fi
+}
+
 setup_openbox_theme() {
     openbox_dir="$1"
-    gtk_theme="$2"
+    wm_theme="$2"
     rc_path="$openbox_dir/rc.xml"
 
     if [ -f /etc/xdg/openbox/rc.xml ] && [ ! -f "$rc_path" ]; then
@@ -181,7 +221,7 @@ setup_openbox_theme() {
     fi
 
     if [ -f "$rc_path" ] && grep -q '<theme>' "$rc_path"; then
-        awk -v theme="$gtk_theme" '
+        awk -v theme="$wm_theme" '
             /<theme>/ { in_theme=1; print; next }
             /<\/theme>/ { in_theme=0; print; next }
             in_theme && /<name>/ {
@@ -273,7 +313,8 @@ export LANGUAGE=pt_BR:pt:en
 export LC_ALL=pt_BR.UTF-8
 EOF
 
-    setup_openbox_theme "$openbox_dir" "$gtk_theme"
+    install_blackfate_openbox_theme "$target_home"
+    setup_openbox_theme "$openbox_dir" "blackfate"
     setup_screenlayout_scripts "$target_home"
 
     echo "==> Criando autostart do Openbox..." >&2
@@ -317,7 +358,8 @@ EOF
             "$gtk3_dir" \
             "$gtk4_dir" \
             "$target_home/.gtkrc-2.0" \
-            "$target_home/.screenlayout"
+            "$target_home/.screenlayout" \
+            "$target_home/.themes"
     fi
 
     printf '%s\n' "$wallpaper"
@@ -511,7 +553,7 @@ main() {
     setup_display_and_boot "$gtk_theme" "$icon_theme" "$wallpaper"
     setup_services
 
-    echo "==> Concluido! Reinicie o sistema para aplicar idioma pt_BR, Adwaita-dark, resolucao, LightDM e Plymouth." >&2
+    echo "==> Concluido! Reinicie o sistema para aplicar idioma pt_BR, Adwaita-dark, blackfate, resolucao, LightDM e Plymouth." >&2
 }
 
 main "$@"
