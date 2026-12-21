@@ -65,21 +65,21 @@ resolve_target_user() {
     printf '%s:%s\n' "$target_user" "$target_home"
 }
 
-detect_orchis_theme() {
-    for candidate in "Orchis" "Orchis-Light" "Orchis-Dark"; do
+detect_adwaita_dark_theme() {
+    for candidate in "Adwaita-dark" "Adwaita-Dark" "Adwaita"; do
         if [ -d "/usr/share/themes/$candidate" ]; then
             printf '%s\n' "$candidate"
             return 0
         fi
     done
 
-    found="$(find /usr/share/themes -maxdepth 1 -iname "*orchis*" -printf '%f\n' 2>/dev/null | head -n 1 || true)"
+    found="$(find /usr/share/themes -maxdepth 1 -iname "*adwaita*dark*" -printf '%f\n' 2>/dev/null | head -n 1 || true)"
     if [ -n "$found" ]; then
         printf '%s\n' "$found"
         return 0
     fi
 
-    printf 'Orchis\n'
+    printf 'Adwaita-dark\n'
 }
 
 detect_papirus_icon_theme() {
@@ -256,6 +256,7 @@ EOF
 gtk-theme-name=$gtk_theme
 gtk-icon-theme-name=$icon_theme
 gtk-font-name=Noto Sans 10
+gtk-application-prefer-dark-theme=1
 EOF
 
     cat >"$gtk4_dir/settings.ini" <<EOF
@@ -263,6 +264,7 @@ EOF
 gtk-theme-name=$gtk_theme
 gtk-icon-theme-name=$icon_theme
 gtk-font-name=Noto Sans 10
+gtk-application-prefer-dark-theme=1
 EOF
 
     cat >"$openbox_dir/environment" <<'EOF'
@@ -328,9 +330,10 @@ setup_display_and_boot() {
 
     echo "==> Configurando LightDM ($gtk_theme, $icon_theme, resolucao e lista de usuarios)..." >&2
     mkdir -p /etc/lightdm/lightdm-gtk-greeter.conf.d /etc/lightdm/lightdm.conf.d
+    rm -f /etc/lightdm/lightdm-gtk-greeter.conf.d/99-orchis.conf
 
     if [ -n "$wallpaper" ]; then
-        cat >/etc/lightdm/lightdm-gtk-greeter.conf.d/99-orchis.conf <<EOF
+        cat >/etc/lightdm/lightdm-gtk-greeter.conf.d/99-adwaita-dark.conf <<EOF
 [greeter]
 theme-name = $gtk_theme
 icon-theme-name = $icon_theme
@@ -338,7 +341,7 @@ background = $wallpaper
 hide-user-list = false
 EOF
     else
-        cat >/etc/lightdm/lightdm-gtk-greeter.conf.d/99-orchis.conf <<EOF
+        cat >/etc/lightdm/lightdm-gtk-greeter.conf.d/99-adwaita-dark.conf <<EOF
 [greeter]
 theme-name = $gtk_theme
 icon-theme-name = $icon_theme
@@ -431,11 +434,12 @@ main() {
         gvfs-backends \
         desktop-base \
         xdg-user-dirs \
-        orchis-gtk-theme \
+        gnome-themes-extra \
         papirus-icon-theme \
         hicolor-icon-theme \
         adwaita-icon-theme \
         lxappearance \
+        lxtask \
         firefox-esr \
         firefox-esr-l10n-pt-br \
         network-manager \
@@ -500,14 +504,14 @@ main() {
     setup_pt_br_locale
     setup_xdg_user_dirs
 
-    gtk_theme="$(detect_orchis_theme)"
+    gtk_theme="$(detect_adwaita_dark_theme)"
     icon_theme="$(detect_papirus_icon_theme)"
 
     wallpaper="$(setup_user_configs "$gtk_theme" "$icon_theme")"
     setup_display_and_boot "$gtk_theme" "$icon_theme" "$wallpaper"
     setup_services
 
-    echo "==> Concluido! Reinicie o sistema para aplicar idioma pt_BR, Orchis, resolucao, LightDM e Plymouth." >&2
+    echo "==> Concluido! Reinicie o sistema para aplicar idioma pt_BR, Adwaita-dark, resolucao, LightDM e Plymouth." >&2
 }
 
 main "$@"
