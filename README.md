@@ -19,4 +19,4 @@ su -c 'wget -qO- "https://raw.githubusercontent.com/noia23/debiano/refs/heads/ma
 
 Atualizar um Sistema já instalado:
 
-wget -O- "https://raw.githubusercontent.com/noia23/debiano/refs/heads/main/instalador.sh" | sudo sh -s -- --update
+sudo -v && wget -O- "https://raw.githubusercontent.com/noia23/debiano/refs/heads/main/instalador.sh" | sudo sh
