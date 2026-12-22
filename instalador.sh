@@ -13,6 +13,9 @@ parse_args() {
                 MODE="update"
                 DO_UPGRADE=1
                 ;;
+            --install)
+                MODE="install"
+                ;;
             --upgrade)
                 DO_UPGRADE=1
                 ;;
@@ -25,6 +28,7 @@ parse_args() {
             --help|-h)
                 cat >&2 <<'EOF'
 Uso: install-debaino.sh [opcoes]
+  --install          Forca modo instalacao limpa
   --update, --sync   Atualiza pacotes do sistema e reaplica configuracoes com backup
   --upgrade          Executa 'apt upgrade -y' antes de instalar extras
   --force-configs    Sobrescreve tint2rc, jgmenu e autostart (faz backup antes)
@@ -108,6 +112,17 @@ resolve_target_user() {
     fi
 
     printf '%s:%s\n' "$target_user" "$target_home"
+}
+
+detect_mode() {
+    user_info="$(resolve_target_user)"
+    target_home="${user_info##*:}"
+
+    if [ "$MODE" = "install" ] && [ -f "$target_home/.config/tint2/tint2rc" ]; then
+        echo "==> Ambiente existente detectado: ativando modo update automatico." >&2
+        MODE="update"
+        DO_UPGRADE=1
+    fi
 }
 
 detect_adwaita_dark_theme() {
@@ -546,9 +561,10 @@ EOF
 
 main() {
     parse_args "$@"
+    detect_mode
 
     if [ "$(id -u)" -ne 0 ]; then
-        echo "Execute com sudo ou como root (ex.: wget -O- \"URL\" | sudo sh -s -- --update)." >&2
+        echo "Execute com sudo ou como root (ex.: wget -O- \"URL\" | sudo sh)." >&2
         exit 1
     fi
 
