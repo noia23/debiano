@@ -171,6 +171,38 @@ setup_tint2_calendar() {
     fi
 }
 
+hide_vim_desktop_entry() {
+    target_home="$1"
+    user_apps_dir="$target_home/.local/share/applications"
+    sys_apps_dir="/usr/local/share/applications"
+
+    echo "==> Ocultando atalho do Vim nos menus..." >&2
+    mkdir -p "$user_apps_dir" "$sys_apps_dir"
+
+    for entry in vim.desktop gvim.desktop; do
+        if [ -f "/usr/share/applications/$entry" ]; then
+            cp "/usr/share/applications/$entry" "$user_apps_dir/$entry"
+            if grep -q '^NoDisplay=' "$user_apps_dir/$entry"; then
+                sed -i 's/^NoDisplay=.*/NoDisplay=true/' "$user_apps_dir/$entry"
+            else
+                printf 'NoDisplay=true\n' >> "$user_apps_dir/$entry"
+            fi
+
+            cp "/usr/share/applications/$entry" "$sys_apps_dir/$entry"
+            if grep -q '^NoDisplay=' "$sys_apps_dir/$entry"; then
+                sed -i 's/^NoDisplay=.*/NoDisplay=true/' "$sys_apps_dir/$entry"
+            else
+                printf 'NoDisplay=true\n' >> "$sys_apps_dir/$entry"
+            fi
+        fi
+    done
+
+    if command -v update-desktop-database >/dev/null 2>&1; then
+        update-desktop-database "$sys_apps_dir" >/dev/null 2>&1 || true
+        update-desktop-database "$user_apps_dir" >/dev/null 2>&1 || true
+    fi
+}
+
 install_blackfate_openbox_theme() {
     target_home="$1"
     theme_dir="$target_home/.themes/blackfate/openbox-3"
@@ -235,8 +267,7 @@ setup_openbox_theme() {
 setup_screenlayout_scripts() {
     target_home="$1"
     screenlayout_dir="$target_home/.screenlayout"
-    lightdm_x_dir="/etc/X11/lightdm"
-    mkdir -p "$screenlayout_dir" "$lightdm_x_dir"
+    mkdir -p "$screenlayout_dir"
 
     if [ ! -f "$screenlayout_dir/monitor.sh" ]; then
         cat >"$screenlayout_dir/monitor.sh" <<'EOF'
@@ -247,10 +278,8 @@ if command -v xrandr >/dev/null 2>&1; then
 fi
 EOF
     fi
-    chmod +x "$screenlayout_dir/monitor.sh"
-
-    cp "$screenlayout_dir/monitor.sh" "$lightdm_x_dir/monitor.sh"
-    chmod +x "$lightdm_x_dir/monitor.sh"
+    chmod 755 "$screenlayout_dir/monitor.sh"
+    chmod 755 "$screenlayout_dir"
 }
 
 setup_user_configs() {
@@ -316,6 +345,7 @@ EOF
     install_blackfate_openbox_theme "$target_home"
     setup_openbox_theme "$openbox_dir" "blackfate"
     setup_screenlayout_scripts "$target_home"
+    hide_vim_desktop_entry "$target_home"
 
     echo "==> Criando autostart do Openbox..." >&2
     cat >"$openbox_dir/autostart" <<'EOF'
@@ -359,16 +389,19 @@ EOF
             "$gtk4_dir" \
             "$target_home/.gtkrc-2.0" \
             "$target_home/.screenlayout" \
-            "$target_home/.themes"
+            "$target_home/.themes" \
+            "$target_home/.local/share/applications"
     fi
 
-    printf '%s\n' "$wallpaper"
+    printf '%s\n' "$wallpaper:$target_home"
 }
 
 setup_display_and_boot() {
     gtk_theme="$1"
     icon_theme="$2"
-    wallpaper="${3:-}"
+    wallpaper="$3"
+    target_home="$4"
+    monitor_script="$target_home/.screenlayout/monitor.sh"
 
     echo "==> Configurando LightDM ($gtk_theme, $icon_theme, resolucao e lista de usuarios)..." >&2
     mkdir -p /etc/lightdm/lightdm-gtk-greeter.conf.d /etc/lightdm/lightdm.conf.d
@@ -403,16 +436,19 @@ greeter-session=lightdm-gtk-greeter
 greeter-hide-users=false
 EOF
 
-    if [ -x /etc/X11/lightdm/monitor.sh ]; then
-        cat >/etc/lightdm/lightdm.conf.d/60-resolution.conf <<'EOF'
+    cat >/etc/lightdm/lightdm.conf.d/60-resolution.conf <<EOF
 [Seat:*]
-display-setup-script=/etc/X11/lightdm/monitor.sh
+display-setup-script=$monitor_script
 EOF
-    fi
 
     if [ -f /etc/lightdm/lightdm.conf ]; then
         sed -i 's/^#\?greeter-session=.*/greeter-session=lightdm-gtk-greeter/' /etc/lightdm/lightdm.conf || true
         sed -i 's/^#\?greeter-hide-users=.*/greeter-hide-users=false/' /etc/lightdm/lightdm.conf || true
+        if grep -q '^#\?display-setup-script=' /etc/lightdm/lightdm.conf; then
+            sed -i "s|^#\?display-setup-script=.*|display-setup-script=$monitor_script|" /etc/lightdm/lightdm.conf || true
+        else
+            printf '\ndisplay-setup-script=%s\n' "$monitor_script" >> /etc/lightdm/lightdm.conf
+        fi
     fi
 
     echo "==> Configurando Plymouth (tema spinfinity)..." >&2
@@ -549,8 +585,11 @@ main() {
     gtk_theme="$(detect_adwaita_dark_theme)"
     icon_theme="$(detect_papirus_icon_theme)"
 
-    wallpaper="$(setup_user_configs "$gtk_theme" "$icon_theme")"
-    setup_display_and_boot "$gtk_theme" "$icon_theme" "$wallpaper"
+    user_meta="$(setup_user_configs "$gtk_theme" "$icon_theme")"
+    wallpaper="${user_meta%%:*}"
+    target_home="${user_meta##*:}"
+
+    setup_display_and_boot "$gtk_theme" "$icon_theme" "$wallpaper" "$target_home"
     setup_services
 
     echo "==> Concluido! Reinicie o sistema para aplicar idioma pt_BR, Adwaita-dark, blackfate, resolucao, LightDM e Plymouth." >&2
