@@ -15,3 +15,8 @@ wget -qO- "https://raw.githubusercontent.com/noia23/debiano/refs/heads/main/inst
 
 e o Debian 13 vier sem sudo instalado (só root):
 su -c 'wget -qO- "https://raw.githubusercontent.com/noia23/debiano/refs/heads/main/instalador.sh" | sh'
+
+
+Atualizar um Sistema já instalado:
+
+wget -O- "https://raw.githubusercontent.com/noia23/debiano/refs/heads/main/instalador.sh" | sudo sh -s -- --update
