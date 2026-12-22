@@ -723,6 +723,7 @@ main() {
         avahi-daemon \
         ipp-usb \
         numlockx \
+        gdebi \
         hplip
 
     extra_pkgs="$(detect_extra_pkgs)"
