@@ -326,6 +326,48 @@ setup_openbox_theme() {
     fi
 }
 
+setup_openbox_printscreen() {
+    openbox_dir="$1"
+    rc_path="$openbox_dir/rc.xml"
+
+    if [ ! -f "$rc_path" ]; then
+        return 0
+    fi
+
+    if grep -q 'key="Print"' "$rc_path"; then
+        return 0
+    fi
+
+    echo "==> Configurando tecla Print Screen no Openbox..." >&2
+    awk '
+        /<\/keyboard>/ {
+            print "    <keybind key=\"Print\">"
+            print "      <action name=\"Execute\">"
+            print "        <command>sh -c '\''if command -v xfce4-screenshooter >/dev/null 2>&1; then xfce4-screenshooter; else mkdir -p \"$HOME/Imagens\" && scrot -F \"$HOME/Imagens/print-%Y-%m-%d-%H%M%S.png\"; fi'\''</command>"
+            print "      </action>"
+            print "    </keybind>"
+        }
+        { print }
+    ' "$rc_path" > "$rc_path.tmp" && mv "$rc_path.tmp" "$rc_path"
+}
+
+setup_jgmenu_lock_entry() {
+    append_file="$1"
+
+    if [ ! -f "$append_file" ]; then
+        return 0
+    fi
+
+    if grep -q 'Bloquear Tela' "$append_file"; then
+        return 0
+    fi
+
+    echo "==> Adicionando botao Bloquear Tela no append.csv do jgmenu..." >&2
+    cat >>"$append_file" <<'EOF'
+Bloquear Tela,sh -c 'if command -v cinnamon-screensaver-command >/dev/null 2>&1; then cinnamon-screensaver-command -l; elif command -v dm-tool >/dev/null 2>&1; then dm-tool lock; elif command -v light-locker-command >/dev/null 2>&1; then light-locker-command -l; fi',system-lock-screen
+EOF
+}
+
 setup_screenlayout_scripts() {
     target_home="$1"
     screenlayout_dir="$target_home/.screenlayout"
@@ -408,6 +450,8 @@ setup_user_configs() {
         wget -O "$jgmenu_dir/append.csv" \
             "https://raw.githubusercontent.com/noia23/debaino/refs/heads/main/jgmenu/append.csv"
     fi
+    setup_jgmenu_lock_entry "$jgmenu_dir/append.csv"
+
     if [ ! -f "$jgmenu_dir/jgmenurc" ] || [ "$FORCE_CONFIGS" -eq 1 ] || [ "$MODE" = "update" ]; then
         wget -O "$jgmenu_dir/jgmenurc" \
             "https://raw.githubusercontent.com/noia23/debaino/refs/heads/main/jgmenu/jgmenurc"
@@ -451,6 +495,7 @@ EOF
 
     install_blackfate_openbox_theme "$target_home"
     setup_openbox_theme "$openbox_dir" "blackfate"
+    setup_openbox_printscreen "$openbox_dir"
     setup_screenlayout_scripts "$target_home"
     hide_vim_desktop_entry "$target_home"
 
@@ -462,6 +507,9 @@ if [ -x "$HOME/.screenlayout/monitor.sh" ]; then
 fi
 if command -v numlockx >/dev/null 2>&1; then
     numlockx on || true
+fi
+if command -v cinnamon-screensaver >/dev/null 2>&1; then
+    cinnamon-screensaver &
 fi
 lxpolkit &
 tint2 &
@@ -694,9 +742,11 @@ main() {
         pavucontrol \
         volumeicon-alsa \
         light-locker \
+        cinnamon-screensaver \
         galculator \
         feh \
         scrot \
+        xfce4-screenshooter \
         mousepad \
         lxpolkit \
         ffmpeg \
