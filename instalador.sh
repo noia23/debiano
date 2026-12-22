@@ -1,6 +1,51 @@
 #!/bin/sh
 set -eu
 
+MODE="install"
+DO_UPGRADE=0
+DO_AUTOREMOVE=0
+FORCE_CONFIGS=0
+
+parse_args() {
+    for arg in "$@"; do
+        case "$arg" in
+            --update|--sync)
+                MODE="update"
+                DO_UPGRADE=1
+                ;;
+            --upgrade)
+                DO_UPGRADE=1
+                ;;
+            --autoremove)
+                DO_AUTOREMOVE=1
+                ;;
+            --force-configs)
+                FORCE_CONFIGS=1
+                ;;
+            --help|-h)
+                cat >&2 <<'EOF'
+Uso: install-debaino.sh [opcoes]
+  --update, --sync   Atualiza pacotes do sistema e reaplica configuracoes com backup
+  --upgrade          Executa 'apt upgrade -y' antes de instalar extras
+  --force-configs    Sobrescreve tint2rc, jgmenu e autostart (faz backup antes)
+  --autoremove       Remove pacotes orfaos com 'apt autoremove -y'
+EOF
+                exit 0
+                ;;
+        esac
+    done
+}
+
+backup_if_exists() {
+    path="$1"
+    backup_root="$2"
+    if [ -e "$path" ]; then
+        rel="${path#/}"
+        mkdir -p "$backup_root/$(dirname "$rel")"
+        cp -a "$path" "$backup_root/$rel"
+    fi
+}
+
 install_if_available() {
     avail_pkgs=""
     missing_pkgs=""
@@ -19,7 +64,7 @@ install_if_available() {
     fi
 
     if [ -n "$avail_pkgs" ]; then
-        echo "==> Instalando pacotes:$avail_pkgs" >&2
+        echo "==> Instalando/atualizando pacotes:$avail_pkgs" >&2
         # shellcheck disable=SC2086
         apt install -y --no-install-recommends $avail_pkgs
     fi
@@ -210,7 +255,7 @@ install_blackfate_openbox_theme() {
     raw_base="https://raw.githubusercontent.com/noia23/debaino/refs/heads/main/blackfate/openbox-3"
 
     mkdir -p "$theme_dir"
-    echo "==> Baixando tema blackfate para o Openbox..." >&2
+    echo "==> Sincronizando tema blackfate para o Openbox..." >&2
 
     downloaded=0
     if command -v python3 >/dev/null 2>&1; then
@@ -290,6 +335,7 @@ setup_user_configs() {
     target_user="${user_info%%:*}"
     target_home="${user_info##*:}"
 
+    backup_dir="/tmp/debaino-backup-$(date +%Y%m%d-%H%M%S)"
     tint2_dir="$target_home/.config/tint2"
     jgmenu_dir="$target_home/.config/jgmenu"
     openbox_dir="$target_home/.config/openbox"
@@ -298,17 +344,35 @@ setup_user_configs() {
     gtk4_dir="$target_home/.config/gtk-4.0"
     mkdir -p "$tint2_dir" "$jgmenu_dir" "$openbox_dir" "$pcmanfm_dir" "$gtk3_dir" "$gtk4_dir"
 
-    echo "==> Baixando configuracoes do tint2 e jgmenu..." >&2
-    wget -O "$tint2_dir/tint2rc" \
-        "https://raw.githubusercontent.com/noia23/debaino/refs/heads/main/tint2/tint2rc"
+    if [ "$MODE" = "update" ] || [ "$FORCE_CONFIGS" -eq 1 ]; then
+        echo "==> Fazendo backup de configuracoes em $backup_dir..." >&2
+        backup_if_exists "$tint2_dir/tint2rc" "$backup_dir"
+        backup_if_exists "$jgmenu_dir/append.csv" "$backup_dir"
+        backup_if_exists "$jgmenu_dir/jgmenurc" "$backup_dir"
+        backup_if_exists "$jgmenu_dir/menu.sh" "$backup_dir"
+        backup_if_exists "$openbox_dir/rc.xml" "$backup_dir"
+        backup_if_exists "$openbox_dir/autostart" "$backup_dir"
+    fi
+
+    echo "==> Sincronizando configuracoes do tint2 e jgmenu..." >&2
+    if [ ! -f "$tint2_dir/tint2rc" ] || [ "$FORCE_CONFIGS" -eq 1 ] || [ "$MODE" = "update" ]; then
+        wget -O "$tint2_dir/tint2rc" \
+            "https://raw.githubusercontent.com/noia23/debaino/refs/heads/main/tint2/tint2rc"
+    fi
     setup_tint2_calendar "$tint2_dir/tint2rc"
 
-    wget -O "$jgmenu_dir/append.csv" \
-        "https://raw.githubusercontent.com/noia23/debaino/refs/heads/main/jgmenu/append.csv"
-    wget -O "$jgmenu_dir/jgmenurc" \
-        "https://raw.githubusercontent.com/noia23/debaino/refs/heads/main/jgmenu/jgmenurc"
-    wget -O "$jgmenu_dir/menu.sh" \
-        "https://raw.githubusercontent.com/noia23/debaino/refs/heads/main/jgmenu/menu.sh"
+    if [ ! -f "$jgmenu_dir/append.csv" ] || [ "$FORCE_CONFIGS" -eq 1 ] || [ "$MODE" = "update" ]; then
+        wget -O "$jgmenu_dir/append.csv" \
+            "https://raw.githubusercontent.com/noia23/debaino/refs/heads/main/jgmenu/append.csv"
+    fi
+    if [ ! -f "$jgmenu_dir/jgmenurc" ] || [ "$FORCE_CONFIGS" -eq 1 ] || [ "$MODE" = "update" ]; then
+        wget -O "$jgmenu_dir/jgmenurc" \
+            "https://raw.githubusercontent.com/noia23/debaino/refs/heads/main/jgmenu/jgmenurc"
+    fi
+    if [ ! -f "$jgmenu_dir/menu.sh" ] || [ "$FORCE_CONFIGS" -eq 1 ] || [ "$MODE" = "update" ]; then
+        wget -O "$jgmenu_dir/menu.sh" \
+            "https://raw.githubusercontent.com/noia23/debaino/refs/heads/main/jgmenu/menu.sh"
+    fi
     chmod +x "$jgmenu_dir/menu.sh"
 
     echo "==> Aplicando tema $gtk_theme e icones $icon_theme para o usuario..." >&2
@@ -347,8 +411,9 @@ EOF
     setup_screenlayout_scripts "$target_home"
     hide_vim_desktop_entry "$target_home"
 
-    echo "==> Criando autostart do Openbox..." >&2
-    cat >"$openbox_dir/autostart" <<'EOF'
+    if [ ! -f "$openbox_dir/autostart" ] || [ "$FORCE_CONFIGS" -eq 1 ]; then
+        echo "==> Criando autostart do Openbox..." >&2
+        cat >"$openbox_dir/autostart" <<'EOF'
 if [ -x "$HOME/.screenlayout/monitor.sh" ]; then
     "$HOME/.screenlayout/monitor.sh"
 fi
@@ -358,6 +423,7 @@ pcmanfm --desktop &
 nm-applet &
 volumeicon &
 EOF
+    fi
 
     wallpaper="$(find_debian_wallpaper)"
     if [ -n "$wallpaper" ]; then
@@ -479,8 +545,10 @@ EOF
 }
 
 main() {
+    parse_args "$@"
+
     if [ "$(id -u)" -ne 0 ]; then
-        echo "Execute com sudo ou como root (ex.: wget -O- \"URL\" | sudo sh)." >&2
+        echo "Execute com sudo ou como root (ex.: wget -O- \"URL\" | sudo sh -s -- --update)." >&2
         exit 1
     fi
 
@@ -488,6 +556,11 @@ main() {
 
     echo "==> Atualizando indices do APT..." >&2
     apt update
+
+    if [ "$DO_UPGRADE" -eq 1 ]; then
+        echo "==> Atualizando pacotes do sistema (apt upgrade -y)..." >&2
+        apt upgrade -y
+    fi
 
     install_if_available \
         locales \
@@ -579,6 +652,11 @@ main() {
         install_if_available $extra_pkgs
     fi
 
+    if [ "$DO_AUTOREMOVE" -eq 1 ]; then
+        echo "==> Removendo pacotes orfaos..." >&2
+        apt autoremove -y
+    fi
+
     setup_pt_br_locale
     setup_xdg_user_dirs
 
@@ -592,7 +670,7 @@ main() {
     setup_display_and_boot "$gtk_theme" "$icon_theme" "$wallpaper" "$target_home"
     setup_services
 
-    echo "==> Concluido! Reinicie o sistema para aplicar idioma pt_BR, Adwaita-dark, blackfate, resolucao, LightDM e Plymouth." >&2
+    echo "==> Concluido (modo: $MODE)! Relogue ou reinicie para aplicar todas as mudancas." >&2
 }
 
 main "$@"
