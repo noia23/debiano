@@ -1,6 +1,8 @@
 #!/bin/sh
 set -eu
 
+export PATH="/usr/sbin:/sbin:/usr/bin:/bin:${PATH:-}"
+
 MODE="install"
 DO_UPGRADE=0
 DO_AUTOREMOVE=0
@@ -477,6 +479,53 @@ EOF
     printf '%s\n' "$wallpaper:$target_home"
 }
 
+setup_grub_splash() {
+    grub_file="/etc/default/grub"
+    backup_dir="/tmp/debaino-backup-$(date +%Y%m%d-%H%M%S)"
+
+    if [ ! -f "$grub_file" ]; then
+        echo "==> Aviso: /etc/default/grub nao encontrado; pulando splash do GRUB." >&2
+        return 0
+    fi
+
+    echo "==> Garantindo 'splash' no GRUB..." >&2
+    backup_if_exists "$grub_file" "$backup_dir"
+
+    grub_changed=0
+    if grep -q '^GRUB_CMDLINE_LINUX_DEFAULT=' "$grub_file"; then
+        current_line="$(grep '^GRUB_CMDLINE_LINUX_DEFAULT=' "$grub_file" | head -n 1)"
+        inner_val="$(printf '%s\n' "$current_line" | sed -E 's/^GRUB_CMDLINE_LINUX_DEFAULT=["'\'']?(.*)["'\'']?$/\1/')"
+        new_val="$inner_val"
+
+        case " $new_val " in
+            *" quiet "*) ;;
+            *) new_val="quiet${new_val:+ $new_val}" ;;
+        esac
+
+        case " $new_val " in
+            *" splash "*) ;;
+            *) new_val="$new_val splash" ;;
+        esac
+
+        if [ "$new_val" != "$inner_val" ]; then
+            sed -i -E "s|^GRUB_CMDLINE_LINUX_DEFAULT=.*|GRUB_CMDLINE_LINUX_DEFAULT=\"$new_val\"|" "$grub_file"
+            grub_changed=1
+        fi
+    else
+        printf '\nGRUB_CMDLINE_LINUX_DEFAULT="quiet splash"\n' >> "$grub_file"
+        grub_changed=1
+    fi
+
+    if [ "$grub_changed" -eq 1 ]; then
+        echo "==> Atualizando configuracao do GRUB..." >&2
+        if command -v update-grub >/dev/null 2>&1; then
+            update-grub || true
+        elif command -v grub-mkconfig >/dev/null 2>&1; then
+            grub-mkconfig -o /boot/grub/grub.cfg || true
+        fi
+    fi
+}
+
 setup_display_and_boot() {
     gtk_theme="$1"
     icon_theme="$2"
@@ -532,9 +581,23 @@ EOF
         fi
     fi
 
+    setup_grub_splash
+
     echo "==> Configurando Plymouth (tema spinfinity)..." >&2
-    if command -v plymouth-set-default-theme >/dev/null 2>&1; then
-        plymouth-set-default-theme -R spinfinity || plymouth-set-default-theme spinfinity
+    plymouth_cmd="/usr/sbin/plymouth-set-default-theme"
+    if [ ! -x "$plymouth_cmd" ] && command -v plymouth-set-default-theme >/dev/null 2>&1; then
+        plymouth_cmd="$(command -v plymouth-set-default-theme)"
+    fi
+
+    if [ -x "$plymouth_cmd" ]; then
+        if [ -d /usr/share/plymouth/themes/spinfinity ]; then
+            "$plymouth_cmd" -R spinfinity || "$plymouth_cmd" spinfinity || true
+        else
+            echo "==> Aviso: tema spinfinity nao encontrado em /usr/share/plymouth/themes." >&2
+            "$plymouth_cmd" -R || true
+        fi
+    else
+        echo "==> Aviso: plymouth-set-default-theme nao encontrado." >&2
     fi
 }
 
@@ -564,7 +627,7 @@ main() {
     detect_mode
 
     if [ "$(id -u)" -ne 0 ]; then
-        echo "Execute com sudo ou como root (ex.: wget -O- \"URL\" | sudo sh)." >&2
+        echo "Execute com sudo ou como root (ex.: sudo -v && wget -O- \"URL\" | sudo sh)." >&2
         exit 1
     fi
 
@@ -659,7 +722,7 @@ main() {
         printer-driver-all \
         avahi-daemon \
         ipp-usb \
-        gdebi \
+        numlockx \
         hplip
 
     extra_pkgs="$(detect_extra_pkgs)"
@@ -687,7 +750,7 @@ main() {
     setup_display_and_boot "$gtk_theme" "$icon_theme" "$wallpaper" "$target_home"
     setup_services
 
-    echo "==> Concluido (modo: $MODE)! Relogue ou reinicie para aplicar todas as mudancas." >&2
+    echo "==> Concluido (modo: $MODE)! Reinicie o sistema para aplicar idioma pt_BR, Adwaita-dark, blackfate, resolucao, LightDM e Plymouth." >&2
 }
 
 main "$@"
