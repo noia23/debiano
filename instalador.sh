@@ -334,12 +334,12 @@ setup_openbox_printscreen() {
         return 0
     fi
 
-    echo "==> Atualizando tecla Print Screen no Openbox para xfce4-screenshooter..." >&2
+    echo "==> Atualizando teclas Print e Alt+Print no Openbox para xfce4-screenshooter..." >&2
     awk '
-        BEGIN { in_print=0; replaced=0 }
+        BEGIN { skip_bind=0; replaced_print=0; replaced_alt_print=0 }
         /<keybind key="Print">/ {
-            in_print=1
-            replaced=1
+            skip_bind=1
+            replaced_print=1
             print "    <keybind key=\"Print\">"
             print "      <action name=\"Execute\">"
             print "        <command>xfce4-screenshooter</command>"
@@ -347,13 +347,30 @@ setup_openbox_printscreen() {
             print "    </keybind>"
             next
         }
-        in_print && /<\/keybind>/ { in_print=0; next }
-        in_print { next }
+        /<keybind key="A-Print">/ {
+            skip_bind=1
+            replaced_alt_print=1
+            print "    <keybind key=\"A-Print\">"
+            print "      <action name=\"Execute\">"
+            print "        <command>xfce4-screenshooter -r</command>"
+            print "      </action>"
+            print "    </keybind>"
+            next
+        }
+        skip_bind && /<\/keybind>/ { skip_bind=0; next }
+        skip_bind { next }
         /<\/keyboard>/ {
-            if (!replaced) {
+            if (!replaced_print) {
                 print "    <keybind key=\"Print\">"
                 print "      <action name=\"Execute\">"
                 print "        <command>xfce4-screenshooter</command>"
+                print "      </action>"
+                print "    </keybind>"
+            }
+            if (!replaced_alt_print) {
+                print "    <keybind key=\"A-Print\">"
+                print "      <action name=\"Execute\">"
+                print "        <command>xfce4-screenshooter -r</command>"
                 print "      </action>"
                 print "    </keybind>"
             }
