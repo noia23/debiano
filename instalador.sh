@@ -334,18 +334,29 @@ setup_openbox_printscreen() {
         return 0
     fi
 
-    if grep -q 'key="Print"' "$rc_path"; then
-        return 0
-    fi
-
-    echo "==> Configurando tecla Print Screen no Openbox..." >&2
+    echo "==> Atualizando tecla Print Screen no Openbox para xfce4-screenshooter..." >&2
     awk '
-        /<\/keyboard>/ {
+        BEGIN { in_print=0; replaced=0 }
+        /<keybind key="Print">/ {
+            in_print=1
+            replaced=1
             print "    <keybind key=\"Print\">"
             print "      <action name=\"Execute\">"
-            print "        <command>sh -c '\''if command -v xfce4-screenshooter >/dev/null 2>&1; then xfce4-screenshooter; else mkdir -p \"$HOME/Imagens\" && scrot -F \"$HOME/Imagens/print-%Y-%m-%d-%H%M%S.png\"; fi'\''</command>"
+            print "        <command>xfce4-screenshooter</command>"
             print "      </action>"
             print "    </keybind>"
+            next
+        }
+        in_print && /<\/keybind>/ { in_print=0; next }
+        in_print { next }
+        /<\/keyboard>/ {
+            if (!replaced) {
+                print "    <keybind key=\"Print\">"
+                print "      <action name=\"Execute\">"
+                print "        <command>xfce4-screenshooter</command>"
+                print "      </action>"
+                print "    </keybind>"
+            }
         }
         { print }
     ' "$rc_path" > "$rc_path.tmp" && mv "$rc_path.tmp" "$rc_path"
@@ -358,14 +369,17 @@ setup_jgmenu_lock_entry() {
         return 0
     fi
 
-    if grep -q 'Bloquear Tela' "$append_file"; then
-        return 0
-    fi
+    lock_line="Bloquear Tela,sh -c 'if command -v xsecurelock >/dev/null 2>&1; then env XSECURELOCK_PAM_SERVICE=lightdm xsecurelock; elif command -v dm-tool >/dev/null 2>&1; then dm-tool lock; elif command -v light-locker-command >/dev/null 2>&1; then light-locker-command -l; fi',system-lock-screen"
 
-    echo "==> Adicionando botao Bloquear Tela no append.csv do jgmenu..." >&2
-    cat >>"$append_file" <<'EOF'
-Bloquear Tela,sh -c 'if command -v cinnamon-screensaver-command >/dev/null 2>&1; then cinnamon-screensaver-command -l; elif command -v dm-tool >/dev/null 2>&1; then dm-tool lock; elif command -v light-locker-command >/dev/null 2>&1; then light-locker-command -l; fi',system-lock-screen
-EOF
+    echo "==> Atualizando botao Bloquear Tela no append.csv do jgmenu..." >&2
+    if grep -q '^Bloquear Tela,' "$append_file"; then
+        awk -v line="$lock_line" '
+            /^Bloquear Tela,/ { print line; next }
+            { print }
+        ' "$append_file" > "$append_file.tmp" && mv "$append_file.tmp" "$append_file"
+    else
+        printf '%s\n' "$lock_line" >> "$append_file"
+    fi
 }
 
 setup_screenlayout_scripts() {
@@ -508,8 +522,8 @@ fi
 if command -v numlockx >/dev/null 2>&1; then
     numlockx on || true
 fi
-if command -v cinnamon-screensaver >/dev/null 2>&1; then
-    cinnamon-screensaver &
+if command -v xss-lock >/dev/null 2>&1 && command -v xsecurelock >/dev/null 2>&1; then
+    xss-lock -l -- env XSECURELOCK_PAM_SERVICE=lightdm xsecurelock &
 fi
 lxpolkit &
 tint2 &
@@ -742,10 +756,10 @@ main() {
         pavucontrol \
         volumeicon-alsa \
         light-locker \
-        cinnamon-screensaver \
+        xsecurelock \
+        xss-lock \
         galculator \
         feh \
-        scrot \
         xfce4-screenshooter \
         mousepad \
         lxpolkit \
