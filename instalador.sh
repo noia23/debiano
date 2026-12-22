@@ -344,6 +344,32 @@ EOF
     chmod 755 "$screenlayout_dir"
 }
 
+repair_user_ownership() {
+    target_user="$1"
+    target_home="$2"
+
+    if [ "$target_user" = "root" ] || [ ! -d "$target_home" ]; then
+        return 0
+    fi
+
+    echo "==> Reparando permissoes de propriedade em $target_home/.config, .cache e .local..." >&2
+    for dir in \
+        "$target_home/.config" \
+        "$target_home/.cache" \
+        "$target_home/.local" \
+        "$target_home/.screenlayout" \
+        "$target_home/.themes"
+    do
+        if [ -e "$dir" ]; then
+            chown -R "$target_user:$target_user" "$dir" || true
+        fi
+    done
+
+    if [ -f "$target_home/.gtkrc-2.0" ]; then
+        chown "$target_user:$target_user" "$target_home/.gtkrc-2.0" || true
+    fi
+}
+
 setup_user_configs() {
     gtk_theme="$1"
     icon_theme="$2"
@@ -434,6 +460,9 @@ EOF
 if [ -x "$HOME/.screenlayout/monitor.sh" ]; then
     "$HOME/.screenlayout/monitor.sh"
 fi
+if command -v numlockx >/dev/null 2>&1; then
+    numlockx on || true
+fi
 lxpolkit &
 tint2 &
 pcmanfm --desktop &
@@ -462,19 +491,7 @@ EOF
         echo "==> Aviso: papel de parede nao encontrado em /usr/share." >&2
     fi
 
-    if [ "$target_user" != "root" ]; then
-        chown -R "$target_user:$target_user" \
-            "$tint2_dir" \
-            "$jgmenu_dir" \
-            "$openbox_dir" \
-            "$target_home/.config/pcmanfm" \
-            "$gtk3_dir" \
-            "$gtk4_dir" \
-            "$target_home/.gtkrc-2.0" \
-            "$target_home/.screenlayout" \
-            "$target_home/.themes" \
-            "$target_home/.local/share/applications"
-    fi
+    repair_user_ownership "$target_user" "$target_home"
 
     printf '%s\n' "$wallpaper:$target_home"
 }
@@ -639,6 +656,7 @@ main() {
         locales \
         console-setup \
         keyboard-configuration \
+        numlockx \
         dbus-x11 \
         xorg \
         x11-xserver-utils \
@@ -654,6 +672,8 @@ main() {
         gsimplecal \
         sakura \
         pcmanfm \
+        gdebi \
+        gdebi-core \
         gvfs \
         gvfs-backends \
         desktop-base \
@@ -716,8 +736,6 @@ main() {
         printer-driver-all \
         avahi-daemon \
         ipp-usb \
-        gdebi \
-        numlockx \
         hplip
 
     extra_pkgs="$(detect_extra_pkgs)"
