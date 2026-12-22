@@ -488,41 +488,35 @@ setup_grub_splash() {
         return 0
     fi
 
-    echo "==> Garantindo 'splash' no GRUB..." >&2
-    backup_if_exists "$grub_file" "$backup_dir"
+    desired_line='GRUB_CMDLINE_LINUX_DEFAULT="quiet splash"'
+    current_line="$(grep '^GRUB_CMDLINE_LINUX_DEFAULT=' "$grub_file" 2>/dev/null | head -n 1 || true)"
 
-    grub_changed=0
-    if grep -q '^GRUB_CMDLINE_LINUX_DEFAULT=' "$grub_file"; then
-        current_line="$(grep '^GRUB_CMDLINE_LINUX_DEFAULT=' "$grub_file" | head -n 1)"
-        inner_val="$(printf '%s\n' "$current_line" | sed -E 's/^GRUB_CMDLINE_LINUX_DEFAULT=["'\'']?(.*)["'\'']?$/\1/')"
-        new_val="$inner_val"
-
-        case " $new_val " in
-            *" quiet "*) ;;
-            *) new_val="quiet${new_val:+ $new_val}" ;;
-        esac
-
-        case " $new_val " in
-            *" splash "*) ;;
-            *) new_val="$new_val splash" ;;
-        esac
-
-        if [ "$new_val" != "$inner_val" ]; then
-            sed -i -E "s|^GRUB_CMDLINE_LINUX_DEFAULT=.*|GRUB_CMDLINE_LINUX_DEFAULT=\"$new_val\"|" "$grub_file"
-            grub_changed=1
-        fi
-    else
-        printf '\nGRUB_CMDLINE_LINUX_DEFAULT="quiet splash"\n' >> "$grub_file"
-        grub_changed=1
+    if [ "$current_line" = "$desired_line" ]; then
+        echo "==> GRUB ja esta com GRUB_CMDLINE_LINUX_DEFAULT=\"quiet splash\"." >&2
+        return 0
     fi
 
-    if [ "$grub_changed" -eq 1 ]; then
-        echo "==> Atualizando configuracao do GRUB..." >&2
-        if command -v update-grub >/dev/null 2>&1; then
-            update-grub || true
-        elif command -v grub-mkconfig >/dev/null 2>&1; then
-            grub-mkconfig -o /boot/grub/grub.cfg || true
-        fi
+    echo "==> Atualizando GRUB_CMDLINE_LINUX_DEFAULT para \"quiet splash\"..." >&2
+    backup_if_exists "$grub_file" "$backup_dir"
+
+    awk '
+        BEGIN { done = 0 }
+        /^GRUB_CMDLINE_LINUX_DEFAULT=/ {
+            print "GRUB_CMDLINE_LINUX_DEFAULT=\"quiet splash\""
+            done = 1
+            next
+        }
+        { print }
+        END {
+            if (!done) print "GRUB_CMDLINE_LINUX_DEFAULT=\"quiet splash\""
+        }
+    ' "$grub_file" > "$grub_file.tmp" && mv "$grub_file.tmp" "$grub_file"
+
+    echo "==> Atualizando configuracao do GRUB..." >&2
+    if command -v update-grub >/dev/null 2>&1; then
+        update-grub || true
+    elif command -v grub-mkconfig >/dev/null 2>&1; then
+        grub-mkconfig -o /boot/grub/grub.cfg || true
     fi
 }
 
@@ -722,8 +716,8 @@ main() {
         printer-driver-all \
         avahi-daemon \
         ipp-usb \
-        numlockx \
         gdebi \
+        numlockx \
         hplip
 
     extra_pkgs="$(detect_extra_pkgs)"
