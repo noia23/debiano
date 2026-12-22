@@ -659,6 +659,7 @@ main() {
         printer-driver-all \
         avahi-daemon \
         ipp-usb \
+        gdebi \
         hplip
 
     extra_pkgs="$(detect_extra_pkgs)"
