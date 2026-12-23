@@ -80,7 +80,7 @@ detect_extra_pkgs() {
     extra_pkgs=""
 
     if [ -d /sys/class/power_supply ] && ls /sys/class/power_supply/BAT* >/dev/null 2>&1; then
-        extra_pkgs="$extra_pkgs upower acpi tlp"
+        extra_pkgs="$extra_pkgs upower acpi tlp cbatticon"
     elif [ -d /sys/class/power_supply ]; then
         extra_pkgs="$extra_pkgs upower"
     fi
@@ -240,35 +240,21 @@ setup_tint2_battery() {
         return 0
     fi
 
-    echo "==> Configurando indicador de bateria no tint2..." >&2
-    sed -i '/^panel_items =/{/B/!s/$/B/}' "$tint2rc_path"
+    echo "==> Removendo indicador nativo de bateria (B) do tint2 (usando cbatticon)..." >&2
+    sed -i '/^panel_items =/s/B//g' "$tint2rc_path"
 
-    if ! grep -q '^battery_low_status' "$tint2rc_path"; then
-        cat >>"$tint2rc_path" <<'EOF'
-
-#-------------------------------------
-# Battery
-battery_tooltip = 1
-battery_low_status = 15
-battery_low_cmd = notify-send "Bateria fraca" "Conecte o carregador"
-battery_full_cmd =
-bat1_font = Noto Sans Bold 9
-bat2_font = Noto Sans 8
-battery_font_color = #ffffff 100
-bat1_format = %p
-bat2_format =
-battery_padding = 4 2
-battery_background_id = 0
-battery_hide = 101
-battery_lclick_command = xfce4-power-manager-settings
-battery_rclick_command = xfce4-power-manager-settings
-battery_mclick_command =
-battery_uwheel_command =
-battery_dwheel_command =
-ac_connected_cmd =
-ac_disconnected_cmd =
-EOF
-    fi
+    awk '
+        /^#-------------------------------------$/ { pending=$0; next }
+        /^# Battery$/ { pending=""; skip=1; next }
+        skip && /^#-------------------------------------$/ { skip=0; print; next }
+        skip && /^(battery_|bat1_|bat2_|ac_connected_cmd|ac_disconnected_cmd)/ { next }
+        skip && /^[[:space:]]*$/ { next }
+        skip { skip=0 }
+        pending != "" { print pending; pending="" }
+        /^(battery_|bat1_|bat2_|ac_connected_cmd|ac_disconnected_cmd)/ { next }
+        { print }
+        END { if (pending != "") print pending }
+    ' "$tint2rc_path" > "$tint2rc_path.tmp" && mv "$tint2rc_path.tmp" "$tint2rc_path"
 }
 
 hide_vim_desktop_entry() {
@@ -435,6 +421,9 @@ fi
 if command -v xfce4-power-manager >/dev/null 2>&1; then
     xfce4-power-manager &
 fi
+if command -v cbatticon >/dev/null 2>&1; then
+    cbatticon -u 5 &
+fi
 lxpolkit &
 tint2 &
 pcmanfm --desktop &
@@ -449,6 +438,15 @@ EOF
         cat >>"$autostart_path" <<'EOF'
 if command -v xfce4-power-manager >/dev/null 2>&1; then
     xfce4-power-manager &
+fi
+EOF
+    fi
+
+    if ! grep -q 'cbatticon' "$autostart_path"; then
+        echo "==> Adicionando cbatticon ao autostart do Openbox..." >&2
+        cat >>"$autostart_path" <<'EOF'
+if command -v cbatticon >/dev/null 2>&1; then
+    cbatticon -u 5 &
 fi
 EOF
     fi
@@ -769,6 +767,12 @@ setup_services() {
     echo "==> Habilitando servicos..." >&2
     systemctl enable --now cups avahi-daemon NetworkManager || true
 
+    if [ -d /sys/class/power_supply ] && ls /sys/class/power_supply/BAT* >/dev/null 2>&1; then
+        if dpkg -s tlp >/dev/null 2>&1 && systemctl list-unit-files tlp.service >/dev/null 2>&1; then
+            systemctl enable --now tlp || true
+        fi
+    fi
+
     if [ -f /etc/NetworkManager/NetworkManager.conf ] && ! grep -q '^\[ifupdown\]' /etc/NetworkManager/NetworkManager.conf; then
         cat >>/etc/NetworkManager/NetworkManager.conf <<'EOF'
 
@@ -850,7 +854,7 @@ main() {
         pavucontrol \
         volumeicon-alsa \
         xfce4-power-manager \
-        power-profiles-daemon \
+        cbatticon \
         light-locker \
         xsecurelock \
         xss-lock \
