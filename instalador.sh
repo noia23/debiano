@@ -100,29 +100,6 @@ detect_extra_pkgs() {
     printf '%s\n' "$extra_pkgs"
 }
 
-detect_gpu_pkgs() {
-    gpu_pkgs=""
-    vga_info=""
-
-    if command -v lspci >/dev/null 2>&1; then
-        vga_info="$(lspci -nn 2>/dev/null | grep -iE 'VGA|3D|Display' || true)"
-    fi
-
-    if printf '%s\n' "$vga_info" | grep -qi 'Intel'; then
-        gpu_pkgs="$gpu_pkgs mesa-vulkan-drivers libvulkan1 intel-media-va-driver i965-va-driver vainfo"
-    fi
-
-    if printf '%s\n' "$vga_info" | grep -qiE 'AMD|ATI|Advanced Micro Devices'; then
-        gpu_pkgs="$gpu_pkgs mesa-vulkan-drivers libvulkan1 firmware-amd-graphics mesa-vdpau-drivers vainfo"
-    fi
-
-    if printf '%s\n' "$vga_info" | grep -qi 'NVIDIA'; then
-        gpu_pkgs="$gpu_pkgs nvidia-driver firmware-misc-nonfree nvidia-vaapi-driver"
-    fi
-
-    printf '%s\n' "$gpu_pkgs"
-}
-
 resolve_target_user() {
     target_user="${SUDO_USER:-}"
     if [ -z "$target_user" ] || [ "$target_user" = "root" ]; then
@@ -517,53 +494,6 @@ Section "InputClass"
     Option "DisableWhileTyping" "true"
 EndSection
 EOF
-}
-
-setup_gpu_acceleration() {
-    vga_info=""
-    if command -v lspci >/dev/null 2>&1; then
-        vga_info="$(lspci -nn 2>/dev/null | grep -iE 'VGA|3D|Display' || true)"
-    fi
-
-    if printf '%s\n' "$vga_info" | grep -qi 'NVIDIA'; then
-        echo "==> Configurando modesetting antecipado para GPU NVIDIA..." >&2
-        mkdir -p /etc/modprobe.d
-        cat >/etc/modprobe.d/nvidia-debaino.conf <<'EOF'
-options nvidia-drm modeset=1 fbdev=1
-EOF
-
-        if [ -f /etc/default/grub ] && ! grep -q 'nvidia-drm.modeset=1' /etc/default/grub; then
-            backup_dir="/tmp/debaino-backup-$(date +%Y%m%d-%H%M%S)"
-            backup_if_exists /etc/default/grub "$backup_dir"
-            awk '
-                /^GRUB_CMDLINE_LINUX_DEFAULT=/ {
-                    sub(/"$/, " nvidia-drm.modeset=1\"")
-                }
-                { print }
-            ' /etc/default/grub > /etc/default/grub.tmp && mv /etc/default/grub.tmp /etc/default/grub
-            if command -v update-grub >/dev/null 2>&1; then
-                update-grub || true
-            elif command -v grub-mkconfig >/dev/null 2>&1; then
-                grub-mkconfig -o /boot/grub/grub.cfg || true
-            fi
-        fi
-    fi
-
-    if [ -d /etc/X11/xorg.conf.d ] && printf '%s\n' "$vga_info" | grep -qiE 'AMD|ATI|Advanced Micro Devices'; then
-        if [ ! -f /etc/X11/xorg.conf.d/20-amdgpu.conf ]; then
-            cat >/etc/X11/xorg.conf.d/20-amdgpu.conf <<'EOF'
-Section "Device"
-    Identifier "AMD Graphics"
-    Driver "amdgpu"
-    Option "TearFree" "true"
-EndSection
-EOF
-        fi
-    fi
-
-    if command -v update-initramfs >/dev/null 2>&1; then
-        update-initramfs -u -k all || true
-    fi
 }
 
 setup_screenlayout_scripts() {
@@ -980,13 +910,6 @@ main() {
         install_if_available $extra_pkgs
     fi
 
-    gpu_pkgs="$(detect_gpu_pkgs)"
-    if [ -n "$gpu_pkgs" ]; then
-        echo "==> Instalando pacotes detectados para a GPU:$gpu_pkgs" >&2
-        # shellcheck disable=SC2086
-        install_if_available $gpu_pkgs
-    fi
-
     if [ "$DO_AUTOREMOVE" -eq 1 ]; then
         echo "==> Removendo pacotes orfaos..." >&2
         apt autoremove -y
@@ -995,7 +918,6 @@ main() {
     setup_pt_br_locale
     setup_xdg_user_dirs
     setup_touchpad_config
-    setup_gpu_acceleration
 
     gtk_theme="$(detect_adwaita_dark_theme)"
     icon_theme="$(detect_papirus_icon_theme)"
