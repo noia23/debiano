@@ -59,9 +59,9 @@ install_if_available() {
     echo "==> Verificando disponibilidade dos pacotes no APT..." >&2
     for pkg in "$@"; do
         if apt-cache show "$pkg" >/dev/null 2>&1; then
-            avail_pkgs="$avail_pkgs $pkg"
+            avail_pkgs="$avail_pkgs$pkg"
         else
-            missing_pkgs="$missing_pkgs $pkg"
+            missing_pkgs="$missing_pkgs$pkg"
         fi
     done
 
@@ -98,6 +98,29 @@ detect_extra_pkgs() {
     fi
 
     printf '%s\n' "$extra_pkgs"
+}
+
+detect_gpu_pkgs() {
+    gpu_pkgs=""
+    vga_info=""
+
+    if command -v lspci >/dev/null 2>&1; then
+        vga_info="$(lspci -nn 2>/dev/null | grep -iE 'VGA|3D|Display' || true)"
+    fi
+
+    if printf '%s\n' "$vga_info" | grep -qi 'Intel'; then
+        gpu_pkgs="$gpu_pkgs mesa-vulkan-drivers libvulkan1 intel-media-va-driver i965-va-driver vainfo"
+    fi
+
+    if printf '%s\n' "$vga_info" | grep -qiE 'AMD|ATI|Advanced Micro Devices'; then
+        gpu_pkgs="$gpu_pkgs mesa-vulkan-drivers libvulkan1 firmware-amd-graphics mesa-vdpau-drivers vainfo"
+    fi
+
+    if printf '%s\n' "$vga_info" | grep -qi 'NVIDIA'; then
+        gpu_pkgs="$gpu_pkgs nvidia-driver firmware-misc-nonfree nvidia-vaapi-driver"
+    fi
+
+    printf '%s\n' "$gpu_pkgs"
 }
 
 resolve_target_user() {
@@ -495,6 +518,48 @@ EndSection
 EOF
 }
 
+setup_gpu_acceleration() {
+    vga_info=""
+    if command -v lspci >/dev/null 2>&1; then
+        vga_info="$(lspci -nn 2>/dev/null | grep -iE 'VGA|3D|Display' || true)"
+    fi
+
+    if printf '%s\n' "$vga_info" | grep -qi 'NVIDIA'; then
+        echo "==> Configurando modesetting antecipado para GPU NVIDIA..." >&2
+        mkdir -p /etc/modprobe.d
+        cat >/etc/modprobe.d/nvidia-debaino.conf <<'EOF'
+options nvidia-drm modeset=1 fbdev=1
+EOF
+
+        if [ -f /etc/default/grub ] && ! grep -q 'nvidia-drm.modeset=1' /etc/default/grub; then
+            backup_dir="/tmp/debaino-backup-$(date +%Y%m%d-%H%M%S)"
+            backup_if_exists /etc/default/grub "$backup_dir"
+            sed -i 's/^GRUB_CMDLINE_LINUX_DEFAULT="\(.*\)"/GRUB_CMDLINE_LINUX_DEFAULT="\1 nvidia-drm.modeset=1"/' /etc/default/grub || true
+            if command -v update-grub >/dev/null 2>&1; then
+                update-grub || true
+            elif command -v grub-mkconfig >/dev/null 2>&1; then
+                grub-mkconfig -o /boot/grub/grub.cfg || true
+            fi
+        fi
+    fi
+
+    if [ -d /etc/X11/xorg.conf.d ] && printf '%s\n' "$vga_info" | grep -qiE 'AMD|ATI|Advanced Micro Devices'; then
+        if [ ! -f /etc/X11/xorg.conf.d/20-amdgpu.conf ]; then
+            cat >/etc/X11/xorg.conf.d/20-amdgpu.conf <<'EOF'
+Section "Device"
+    Identifier "AMD Graphics"
+    Driver "amdgpu"
+    Option "TearFree" "true"
+EndSection
+EOF
+        fi
+    fi
+
+    if command -v update-initramfs >/dev/null 2>&1; then
+        update-initramfs -u -k all || true
+    fi
+}
+
 setup_screenlayout_scripts() {
     target_home="$1"
     screenlayout_dir="$target_home/.screenlayout"
@@ -801,134 +866,3 @@ main() {
 
     export DEBIAN_FRONTEND=noninteractive
 
-    echo "==> Atualizando indices do APT..." >&2
-    apt update
-
-    if [ "$DO_UPGRADE" -eq 1 ]; then
-        echo "==> Atualizando pacotes do sistema (apt upgrade -y)..." >&2
-        apt upgrade -y
-    fi
-
-    install_if_available \
-        locales \
-        console-setup \
-        keyboard-configuration \
-        numlockx \
-        dbus-x11 \
-        xorg \
-        x11-xserver-utils \
-        xserver-xorg-input-libinput \
-        libfuse2t64 \
-        fuse3 \
-        arandr \
-        lightdm \
-        lightdm-gtk-greeter \
-        plymouth \
-        plymouth-themes \
-        openbox \
-        tint2 \
-        obconf \
-        jgmenu \
-        gsimplecal \
-        sakura \
-        pcmanfm \
-        gdebi \
-        gdebi-core \
-        gvfs \
-        gvfs-backends \
-        desktop-base \
-        xdg-user-dirs \
-        gnome-themes-extra \
-        papirus-icon-theme \
-        hicolor-icon-theme \
-        adwaita-icon-theme \
-        lxappearance \
-        lxtask \
-        firefox-esr \
-        firefox-esr-l10n-pt-br \
-        network-manager \
-        network-manager-gnome \
-        pipewire \
-        pipewire-pulse \
-        wireplumber \
-        pavucontrol \
-        volumeicon-alsa \
-        xfce4-power-manager \
-        cbatticon \
-        light-locker \
-        xsecurelock \
-        xss-lock \
-        galculator \
-        feh \
-        xfce4-screenshooter \
-        mousepad \
-        lxpolkit \
-        ffmpeg \
-        libavcodec-extra \
-        gstreamer1.0-plugins-base \
-        gstreamer1.0-plugins-good \
-        gstreamer1.0-plugins-bad \
-        gstreamer1.0-plugins-ugly \
-        gstreamer1.0-libav \
-        mesa-va-drivers \
-        fonts-noto-core \
-        fonts-noto-color-emoji \
-        fonts-liberation \
-        fonts-dejavu-core \
-        fonts-roboto \
-        fonts-font-awesome \
-        xarchiver \
-        zip \
-        unzip \
-        7zip \
-        bzip2 \
-        xz-utils \
-        zstd \
-        unar \
-        udisks2 \
-        ntfs-3g \
-        exfatprogs \
-        dosfstools \
-        e2fsprogs \
-        btrfs-progs \
-        xfsprogs \
-        cups \
-        cups-client \
-        cups-bsd \
-        cups-filters \
-        system-config-printer \
-        printer-driver-all \
-        avahi-daemon \
-        ipp-usb \
-        hplip
-
-    extra_pkgs="$(detect_extra_pkgs)"
-    if [ -n "$extra_pkgs" ]; then
-        echo "==> Instalando pacotes detectados para o hardware:$extra_pkgs" >&2
-        # shellcheck disable=SC2086
-        install_if_available $extra_pkgs
-    fi
-
-    if [ "$DO_AUTOREMOVE" -eq 1 ]; then
-        echo "==> Removendo pacotes orfaos..." >&2
-        apt autoremove -y
-    fi
-
-    setup_pt_br_locale
-    setup_xdg_user_dirs
-    setup_touchpad_config
-
-    gtk_theme="$(detect_adwaita_dark_theme)"
-    icon_theme="$(detect_papirus_icon_theme)"
-
-    user_meta="$(setup_user_configs "$gtk_theme" "$icon_theme")"
-    wallpaper="${user_meta%%:*}"
-    target_home="${user_meta##*:}"
-
-    setup_display_and_boot "$gtk_theme" "$icon_theme" "$wallpaper" "$target_home"
-    setup_services
-
-    echo "==> Concluido (modo: $MODE)! Reinicie o sistema para aplicar idioma pt_BR, Adwaita-dark, blackfate, resolucao, LightDM e Plymouth." >&2
-}
-
-main "$@"
