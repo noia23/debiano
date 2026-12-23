@@ -59,9 +59,9 @@ install_if_available() {
     echo "==> Verificando disponibilidade dos pacotes no APT..." >&2
     for pkg in "$@"; do
         if apt-cache show "$pkg" >/dev/null 2>&1; then
-            avail_pkgs="$avail_pkgs$pkg"
+            avail_pkgs="$avail_pkgs $pkg"
         else
-            missing_pkgs="$missing_pkgs$pkg"
+            missing_pkgs="$missing_pkgs $pkg"
         fi
     done
 
@@ -866,3 +866,142 @@ main() {
 
     export DEBIAN_FRONTEND=noninteractive
 
+    echo "==> Atualizando indices do APT..." >&2
+    apt update
+
+    if [ "$DO_UPGRADE" -eq 1 ]; then
+        echo "==> Atualizando pacotes do sistema (apt upgrade -y)..." >&2
+        apt upgrade -y
+    fi
+
+    install_if_available \
+        locales \
+        console-setup \
+        keyboard-configuration \
+        numlockx \
+        dbus-x11 \
+        xorg \
+        x11-xserver-utils \
+        xserver-xorg-input-libinput \
+        libfuse2t64 \
+        fuse3 \
+        arandr \
+        lightdm \
+        lightdm-gtk-greeter \
+        plymouth \
+        plymouth-themes \
+        openbox \
+        tint2 \
+        obconf \
+        jgmenu \
+        gsimplecal \
+        sakura \
+        pcmanfm \
+        gdebi \
+        gdebi-core \
+        gvfs \
+        gvfs-backends \
+        desktop-base \
+        xdg-user-dirs \
+        gnome-themes-extra \
+        papirus-icon-theme \
+        hicolor-icon-theme \
+        adwaita-icon-theme \
+        lxappearance \
+        lxtask \
+        firefox-esr \
+        firefox-esr-l10n-pt-br \
+        network-manager \
+        network-manager-gnome \
+        pipewire \
+        pipewire-pulse \
+        wireplumber \
+        pavucontrol \
+        volumeicon-alsa \
+        xfce4-power-manager \
+        cbatticon \
+        light-locker \
+        xsecurelock \
+        xss-lock \
+        galculator \
+        feh \
+        xfce4-screenshooter \
+        mousepad \
+        lxpolkit \
+        ffmpeg \
+        libavcodec-extra \
+        gstreamer1.0-plugins-base \
+        gstreamer1.0-plugins-good \
+        gstreamer1.0-plugins-bad \
+        gstreamer1.0-plugins-ugly \
+        gstreamer1.0-libav \
+        mesa-va-drivers \
+        fonts-noto-core \
+        fonts-noto-color-emoji \
+        fonts-liberation \
+        fonts-dejavu-core \
+        fonts-roboto \
+        fonts-font-awesome \
+        xarchiver \
+        zip \
+        unzip \
+        7zip \
+        bzip2 \
+        xz-utils \
+        zstd \
+        unar \
+        udisks2 \
+        ntfs-3g \
+        exfatprogs \
+        dosfstools \
+        e2fsprogs \
+        btrfs-progs \
+        xfsprogs \
+        cups \
+        cups-client \
+        cups-bsd \
+        cups-filters \
+        system-config-printer \
+        printer-driver-all \
+        avahi-daemon \
+        ipp-usb \
+        hplip
+
+    extra_pkgs="$(detect_extra_pkgs)"
+    if [ -n "$extra_pkgs" ]; then
+        echo "==> Instalando pacotes detectados para o hardware:$extra_pkgs" >&2
+        # shellcheck disable=SC2086
+        install_if_available $extra_pkgs
+    fi
+
+    gpu_pkgs="$(detect_gpu_pkgs)"
+    if [ -n "$gpu_pkgs" ]; then
+        echo "==> Instalando pacotes detectados para a GPU:$gpu_pkgs" >&2
+        # shellcheck disable=SC2086
+        install_if_available $gpu_pkgs
+    fi
+
+    if [ "$DO_AUTOREMOVE" -eq 1 ]; then
+        echo "==> Removendo pacotes orfaos..." >&2
+        apt autoremove -y
+    fi
+
+    setup_pt_br_locale
+    setup_xdg_user_dirs
+    setup_touchpad_config
+    setup_gpu_acceleration
+
+    gtk_theme="$(detect_adwaita_dark_theme)"
+    icon_theme="$(detect_papirus_icon_theme)"
+
+    user_meta="$(setup_user_configs "$gtk_theme" "$icon_theme")"
+    wallpaper="${user_meta%%:*}"
+    target_home="${user_meta##*:}"
+
+    setup_display_and_boot "$gtk_theme" "$icon_theme" "$wallpaper" "$target_home"
+    setup_services
+
+    echo "==> Concluido (modo: $MODE)! Reinicie o sistema para aplicar idioma pt_BR, Adwaita-dark, blackfate, resolucao, LightDM e Plymouth." >&2
+}
+
+main "$@"
