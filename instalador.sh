@@ -233,6 +233,44 @@ setup_tint2_calendar() {
     fi
 }
 
+setup_tint2_battery() {
+    tint2rc_path="$1"
+
+    if [ ! -f "$tint2rc_path" ]; then
+        return 0
+    fi
+
+    echo "==> Configurando indicador de bateria no tint2..." >&2
+    sed -i '/^panel_items =/{/B/!s/$/B/}' "$tint2rc_path"
+
+    if ! grep -q '^battery_low_status' "$tint2rc_path"; then
+        cat >>"$tint2rc_path" <<'EOF'
+
+#-------------------------------------
+# Battery
+battery_tooltip = 1
+battery_low_status = 15
+battery_low_cmd = notify-send "Bateria fraca" "Conecte o carregador"
+battery_full_cmd =
+bat1_font = Noto Sans Bold 9
+bat2_font = Noto Sans 8
+battery_font_color = #ffffff 100
+bat1_format = %p
+bat2_format =
+battery_padding = 4 2
+battery_background_id = 0
+battery_hide = 101
+battery_lclick_command = xfce4-power-manager-settings
+battery_rclick_command = xfce4-power-manager-settings
+battery_mclick_command =
+battery_uwheel_command =
+battery_dwheel_command =
+ac_connected_cmd =
+ac_disconnected_cmd =
+EOF
+    fi
+}
+
 hide_vim_desktop_entry() {
     target_home="$1"
     user_apps_dir="$target_home/.local/share/applications"
@@ -379,6 +417,43 @@ setup_openbox_printscreen() {
     ' "$rc_path" > "$rc_path.tmp" && mv "$rc_path.tmp" "$rc_path"
 }
 
+setup_openbox_autostart() {
+    autostart_path="$1"
+
+    if [ ! -f "$autostart_path" ] || [ "$FORCE_CONFIGS" -eq 1 ]; then
+        echo "==> Criando autostart do Openbox..." >&2
+        cat >"$autostart_path" <<'EOF'
+if [ -x "$HOME/.screenlayout/monitor.sh" ]; then
+    "$HOME/.screenlayout/monitor.sh"
+fi
+if command -v numlockx >/dev/null 2>&1; then
+    numlockx on || true
+fi
+if command -v xss-lock >/dev/null 2>&1 && command -v xsecurelock >/dev/null 2>&1; then
+    xss-lock -l -- env XSECURELOCK_PAM_SERVICE=lightdm xsecurelock &
+fi
+if command -v xfce4-power-manager >/dev/null 2>&1; then
+    xfce4-power-manager &
+fi
+lxpolkit &
+tint2 &
+pcmanfm --desktop &
+nm-applet &
+volumeicon &
+EOF
+        return 0
+    fi
+
+    if ! grep -q 'xfce4-power-manager' "$autostart_path"; then
+        echo "==> Adicionando xfce4-power-manager ao autostart do Openbox..." >&2
+        cat >>"$autostart_path" <<'EOF'
+if command -v xfce4-power-manager >/dev/null 2>&1; then
+    xfce4-power-manager &
+fi
+EOF
+    fi
+}
+
 setup_jgmenu_lock_entry() {
     append_file="$1"
 
@@ -498,6 +573,7 @@ setup_user_configs() {
             "https://raw.githubusercontent.com/noia23/debaino/refs/heads/main/tint2/tint2rc"
     fi
     setup_tint2_calendar "$tint2_dir/tint2rc"
+    setup_tint2_battery "$tint2_dir/tint2rc"
 
     if [ ! -f "$jgmenu_dir/append.csv" ] || [ "$FORCE_CONFIGS" -eq 1 ] || [ "$MODE" = "update" ]; then
         wget -O "$jgmenu_dir/append.csv" \
@@ -546,29 +622,7 @@ EOF
     setup_openbox_printscreen "$openbox_dir"
     setup_screenlayout_scripts "$target_home"
     hide_vim_desktop_entry "$target_home"
-
-    if [ ! -f "$openbox_dir/autostart" ] || [ "$FORCE_CONFIGS" -eq 1 ]; then
-        echo "==> Criando autostart do Openbox..." >&2
-        cat >"$openbox_dir/autostart" <<'EOF'
-if [ -x "$HOME/.screenlayout/monitor.sh" ]; then
-    "$HOME/.screenlayout/monitor.sh"
-fi
-if command -v numlockx >/dev/null 2>&1; then
-    numlockx on || true
-fi
-if command -v xss-lock >/dev/null 2>&1 && command -v xsecurelock >/dev/null 2>&1; then
-    xss-lock -l -- env XSECURELOCK_PAM_SERVICE=lightdm xsecurelock &
-fi
-if command -v xfce4-power-manager >/dev/null 2>&1; then
-    xfce4-power-manager &
-fi
-lxpolkit &
-tint2 &
-pcmanfm --desktop &
-nm-applet &
-volumeicon &
-EOF
-    fi
+    setup_openbox_autostart "$openbox_dir/autostart"
 
     wallpaper="$(find_debian_wallpaper)"
     if [ -n "$wallpaper" ]; then
