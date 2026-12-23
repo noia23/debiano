@@ -337,7 +337,8 @@ except Exception:
     pass
 ' 2>/dev/null || true)"
             if [ -n "$entries" ]; then
-                printf '%s\n' "$entries" | while IFS='	' read -r name url; do
+                tab_char="$(printf '\t')"
+                printf '%s\n' "$entries" | while IFS="$tab_char" read -r name url; do
                     if [ -n "$name" ] && [ -n "$url" ]; then
                         wget -O "$theme_dir/$name" "$url" && downloaded=1 || true
                     fi
@@ -534,7 +535,12 @@ EOF
         if [ -f /etc/default/grub ] && ! grep -q 'nvidia-drm.modeset=1' /etc/default/grub; then
             backup_dir="/tmp/debaino-backup-$(date +%Y%m%d-%H%M%S)"
             backup_if_exists /etc/default/grub "$backup_dir"
-            sed -i 's/^GRUB_CMDLINE_LINUX_DEFAULT="\(.*\)"/GRUB_CMDLINE_LINUX_DEFAULT="\1 nvidia-drm.modeset=1"/' /etc/default/grub || true
+            awk '
+                /^GRUB_CMDLINE_LINUX_DEFAULT=/ {
+                    sub(/"$/, " nvidia-drm.modeset=1\"")
+                }
+                { print }
+            ' /etc/default/grub > /etc/default/grub.tmp && mv /etc/default/grub.tmp /etc/default/grub
             if command -v update-grub >/dev/null 2>&1; then
                 update-grub || true
             elif command -v grub-mkconfig >/dev/null 2>&1; then
