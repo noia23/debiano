@@ -399,6 +399,29 @@ setup_jgmenu_lock_entry() {
     fi
 }
 
+setup_touchpad_config() {
+    conf_dir="/etc/X11/xorg.conf.d"
+    conf_file="$conf_dir/40-libinput-touchpad.conf"
+
+    echo "==> Configurando touchpad para notebook (libinput)..." >&2
+    mkdir -p "$conf_dir"
+    cat >"$conf_file" <<'EOF'
+Section "InputClass"
+    Identifier "libinput touchpad catchall"
+    MatchIsTouchpad "on"
+    MatchDevicePath "/dev/input/event*"
+    Driver "libinput"
+    Option "Tapping" "on"
+    Option "TapButton1" "1"
+    Option "TapButton2" "3"
+    Option "TapButton3" "2"
+    Option "NaturalScrolling" "true"
+    Option "ScrollMethod" "twofinger"
+    Option "DisableWhileTyping" "true"
+EndSection
+EOF
+}
+
 setup_screenlayout_scripts() {
     target_home="$1"
     screenlayout_dir="$target_home/.screenlayout"
@@ -465,7 +488,6 @@ setup_user_configs() {
         backup_if_exists "$tint2_dir/tint2rc" "$backup_dir"
         backup_if_exists "$jgmenu_dir/append.csv" "$backup_dir"
         backup_if_exists "$jgmenu_dir/jgmenurc" "$backup_dir"
-        backup_if_exists "$jgmenu_dir/menu.sh" "$backup_dir"
         backup_if_exists "$openbox_dir/rc.xml" "$backup_dir"
         backup_if_exists "$openbox_dir/autostart" "$backup_dir"
     fi
@@ -487,11 +509,6 @@ setup_user_configs() {
         wget -O "$jgmenu_dir/jgmenurc" \
             "https://raw.githubusercontent.com/noia23/debaino/refs/heads/main/jgmenu/jgmenurc"
     fi
-    if [ ! -f "$jgmenu_dir/menu.sh" ] || [ "$FORCE_CONFIGS" -eq 1 ] || [ "$MODE" = "update" ]; then
-        wget -O "$jgmenu_dir/menu.sh" \
-            "https://raw.githubusercontent.com/noia23/debaino/refs/heads/main/jgmenu/menu.sh"
-    fi
-    chmod +x "$jgmenu_dir/menu.sh"
 
     echo "==> Aplicando tema $gtk_theme e icones $icon_theme para o usuario..." >&2
     cat >"$target_home/.gtkrc-2.0" <<EOF
@@ -541,6 +558,9 @@ if command -v numlockx >/dev/null 2>&1; then
 fi
 if command -v xss-lock >/dev/null 2>&1 && command -v xsecurelock >/dev/null 2>&1; then
     xss-lock -l -- env XSECURELOCK_PAM_SERVICE=lightdm xsecurelock &
+fi
+if command -v xfce4-power-manager >/dev/null 2>&1; then
+    xfce4-power-manager &
 fi
 lxpolkit &
 tint2 &
@@ -739,6 +759,9 @@ main() {
         dbus-x11 \
         xorg \
         x11-xserver-utils \
+        xserver-xorg-input-libinput \
+        libfuse2t64 \
+        fuse3 \
         arandr \
         lightdm \
         lightdm-gtk-greeter \
@@ -772,6 +795,8 @@ main() {
         wireplumber \
         pavucontrol \
         volumeicon-alsa \
+        xfce4-power-manager \
+        power-profiles-daemon \
         light-locker \
         xsecurelock \
         xss-lock \
@@ -833,6 +858,7 @@ main() {
 
     setup_pt_br_locale
     setup_xdg_user_dirs
+    setup_touchpad_config
 
     gtk_theme="$(detect_adwaita_dark_theme)"
     icon_theme="$(detect_papirus_icon_theme)"
