@@ -314,8 +314,7 @@ except Exception:
     pass
 ' 2>/dev/null || true)"
             if [ -n "$entries" ]; then
-                tab_char="$(printf '\t')"
-                printf '%s\n' "$entries" | while IFS="$tab_char" read -r name url; do
+                printf '%s\n' "$entries" | while IFS='	' read -r name url; do
                     if [ -n "$name" ] && [ -n "$url" ]; then
                         wget -O "$theme_dir/$name" "$url" && downloaded=1 || true
                     fi
