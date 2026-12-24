@@ -157,18 +157,30 @@ install_blackfate_theme() {
 for i in json.load(sys.stdin):
     if i.get("type")=="file" and i.get("download_url"): print(i["name"]+"\t"+i["download_url"])' 2>/dev/null || true)"
             tab="$(printf '\t')"
-            [ -n "$entries" ] && { printf '%s\n' "$entries" | while IFS="$tab" read -r n u; do [ -n "$n" ] && [ -n "$u" ] && wget -O "$dir/$n" "$u" || true; done; downloaded=1; }
+            if [ -n "$entries" ]; then
+                printf '%s\n' "$entries" | while IFS="$tab" read -r n u; do
+                    [ -n "$n" ] && [ -n "$u" ] && wget -O "$dir/$n" "$u" || true
+                done
+                downloaded=1
+            fi
         fi
     fi
-    [ "$downloaded" -eq 0 ] || [ ! -f "$dir/themerc" ] && wget -O "$dir/themerc" "$raw/themerc" || true
+    if [ "$downloaded" -eq 0 ] || [ ! -f "$dir/themerc" ]; then
+        wget -O "$dir/themerc" "$raw/themerc" || true
+    fi
 }
 
-setup_openbox_keys_and_theme() {
-    ob="$1"; rc="$ob/rc.xml"
-    [ -f /etc/xdg/openbox/lxde-rc.xml ] && [ ! -f "$rc" ] && cp /etc/xdg/openbox/lxde-rc.xml "$rc"
-    [ -f /etc/xdg/openbox/rc.xml ] && [ ! -f "$rc" ] && cp /etc/xdg/openbox/rc.xml "$rc"
+patch_openbox_xml() {
+    rc="$1"
     [ -f "$rc" ] || return 0
-    grep -q '<theme>' "$rc" && awk -v t="blackfate" '/<theme>/{i=1;print;next}/<\/theme>/{i=0;print;next}i&&/<name>/{sub(/<name>[^<]*<\/name>/,"<name>"t"</name>")}{print}' "$rc" > "$rc.tmp" && mv "$rc.tmp" "$rc"
+    if grep -q '<theme>' "$rc"; then
+        awk -v t="blackfate" '
+            /<theme>/{i=1;print;next}
+            /<\/theme>/{i=0;print;next}
+            i&&/<name>/{sub(/<name>[^<]*<\/name>/,"<name>"t"</name>")}
+            {print}
+        ' "$rc" > "$rc.tmp" && mv "$rc.tmp" "$rc"
+    fi
     awk '
         BEGIN{s=0;p=0;a=0}
         /<keybind key="Print">/{s=1;p=1;print "    <keybind key=\"Print\">\n      <action name=\"Execute\">\n        <command>xfce4-screenshooter</command>\n      </action>\n    </keybind>";next}
@@ -180,17 +192,35 @@ setup_openbox_keys_and_theme() {
         }{print}' "$rc" > "$rc.tmp" && mv "$rc.tmp" "$rc"
 }
 
-setup_lxpanel_default_theme() {
-    panel_dir="$1/.config/lxpanel/LXDE/panels"
-    panel_file="$panel_dir/panel"
-    sys_panel="/etc/xdg/lxpanel/LXDE/panels/panel"
-    mkdir -p "$panel_dir"
+setup_openbox_keys_and_theme() {
+    ob="$1"
+    for name in lxde-rc.xml rc.xml; do
+        dst="$ob/$name"
+        if [ ! -f "$dst" ]; then
+            if [ -f "/etc/xdg/openbox/$name" ]; then
+                cp "/etc/xdg/openbox/$name" "$dst"
+            elif [ -f /etc/xdg/openbox/rc.xml ]; then
+                cp /etc/xdg/openbox/rc.xml "$dst"
+            fi
+        fi
+        patch_openbox_xml "$dst"
+    done
+}
 
-    if [ ! -f "$panel_file" ] || [ "$FORCE_CONFIGS" -eq 1 ]; then
-        if [ -f "$sys_panel" ]; then
-            cp "$sys_panel" "$panel_file"
-        else
-            cat >"$panel_file" <<'EOF'
+setup_lxpanel_default_theme() {
+    h="$1"
+    for profile in LXDE default; do
+        panel_dir="$h/.config/lxpanel/$profile/panels"
+        panel_file="$panel_dir/panel"
+        sys_panel="/etc/xdg/lxpanel/$profile/panels/panel"
+        [ "$profile" = "default" ] && [ ! -f "$sys_panel" ] && sys_panel="/etc/xdg/lxpanel/LXDE/panels/panel"
+        mkdir -p "$panel_dir"
+
+        if [ ! -f "$panel_file" ] || [ "$FORCE_CONFIGS" -eq 1 ] || [ "$MODE" = "update" ]; then
+            if [ -f "$sys_panel" ]; then
+                cp "$sys_panel" "$panel_file"
+            elif [ "$profile" = "LXDE" ]; then
+                cat >"$panel_file" <<'EOF'
 Config {
     version=2.6
     edge=bottom
@@ -231,27 +261,30 @@ Plugin {
     }
 }
 EOF
+            fi
         fi
-    fi
 
-    [ -f "$panel_file" ] || return 0
-    awk '
-        BEGIN{in_clock=0}
-        /^Plugin \{/{in_clock=0}
-        /type=dclock/{in_clock=1}
-        /^(background|backgroundfile|usefontcolor|fontcolor|tintcolor|alpha)=/{
-            if($1=="background") print "    background=0"
-            else if($1=="backgroundfile") print "    backgroundfile="
-            else if($1=="usefontcolor") print "    usefontcolor=0"
-            else if($1=="alpha") print "    alpha=0"
-            next
-        }
-        in_clock && /^[[:space:]]*(Color|CustomColor|BoldFont)=/{
-            if($1=="BoldFont") print "        BoldFont=0"
-            next
-        }
-        {print}
-    ' "$panel_file" > "$panel_file.tmp" && mv "$panel_file.tmp" "$panel_file"
+        [ -f "$panel_file" ] || continue
+        awk '
+            BEGIN{in_clock=0}
+            /^Plugin \{/{in_clock=0}
+            /type=dclock/{in_clock=1}
+            /^[[:space:]]*(background|backgroundfile|usefontcolor|fontcolor|tintcolor|alpha)=/{
+                key=$0; sub(/^[[:space:]]*/,"",key); sub(/[[:space:]]*=.*/,"",key)
+                if(key=="background") print "    background=0"
+                else if(key=="backgroundfile") print "    backgroundfile="
+                else if(key=="usefontcolor") print "    usefontcolor=0"
+                else if(key=="alpha") print "    alpha=0"
+                next
+            }
+            in_clock && /^[[:space:]]*(Color|CustomColor|BoldFont)=/{
+                key=$0; sub(/^[[:space:]]*/,"",key); sub(/[[:space:]]*=.*/,"",key)
+                if(key=="BoldFont") print "        BoldFont=0"
+                next
+            }
+            {print}
+        ' "$panel_file" > "$panel_file.tmp" && mv "$panel_file.tmp" "$panel_file"
+    done
 }
 
 setup_lxde_configs() {
@@ -261,10 +294,12 @@ setup_lxde_configs() {
     mkdir -p "$lxs" "$ob" "$pc" "$sl" "$h/.config/gtk-3.0" "$h/.config/gtk-4.0"
 
     if [ "$MODE" = "update" ] || [ "$FORCE_CONFIGS" -eq 1 ]; then
-        for f in "$lxs/autostart" "$lxs/desktop.conf" "$ob/rc.xml" "$pc/desktop-items-0.conf" "$h/.config/lxpanel/LXDE/panels/panel"; do backup_if_exists "$f" "$bak"; done
+        for f in "$lxs/autostart" "$lxs/desktop.conf" "$ob/rc.xml" "$ob/lxde-rc.xml" "$pc/desktop-items-0.conf" "$h/.config/lxpanel/LXDE/panels/panel"; do
+            backup_if_exists "$f" "$bak"
+        done
     fi
 
-    if [ ! -f "$lxs/autostart" ] || [ "$FORCE_CONFIGS" -eq 1 ]; then
+    if [ ! -f "$lxs/autostart" ] || [ "$FORCE_CONFIGS" -eq 1 ] || [ "$MODE" = "update" ]; then
         cat >"$lxs/autostart" <<'EOF'
 @lxpanel --profile LXDE
 @pcmanfm --desktop --profile LXDE
@@ -274,6 +309,8 @@ setup_lxde_configs() {
 @sh -c 'command -v xss-lock >/dev/null 2>&1 && command -v xsecurelock >/dev/null 2>&1 && exec xss-lock -l -- sh -c "env XSECURELOCK_PAM_SERVICE=lightdm xsecurelock; if [ -x \"\$HOME/.screenlayout/monitor.sh\" ]; then \"\$HOME/.screenlayout/monitor.sh\"; elif command -v xrandr >/dev/null 2>&1; then xrandr --auto; fi"'
 @sh -c 'command -v xfce4-power-manager >/dev/null 2>&1 && exec xfce4-power-manager'
 @sh -c 'command -v cbatticon >/dev/null 2>&1 && exec cbatticon -u 5'
+@lxpolkit
+@nm-applet
 EOF
     fi
 
@@ -307,7 +344,9 @@ EOF
     fi
 
     if [ "$u" != "root" ] && [ -d "$h" ]; then
-        for d in "$h/.config" "$h/.cache" "$h/.local" "$sl" "$h/.themes" "$h/.gtkrc-2.0"; do [ -e "$d" ] && chown -R "$u:$u" "$d" || true; done
+        for d in "$h/.config" "$h/.cache" "$h/.local" "$sl" "$h/.themes" "$h/.gtkrc-2.0"; do
+            [ -e "$d" ] && chown -R "$u:$u" "$d" || true
+        done
     fi
     printf '%s\n' "$wp"
 }
@@ -326,7 +365,11 @@ setup_display_and_boot() {
     printf '[Seat:*]\ndisplay-setup-script=%s\n' "$mon" >/etc/lightdm/lightdm.conf.d/60-resolution.conf
     if [ -f /etc/lightdm/lightdm.conf ]; then
         sed -i -e 's/^#\?greeter-session=.*/greeter-session=lightdm-gtk-greeter/' -e 's/^#\?user-session=.*/user-session=LXDE/' -e 's/^#\?greeter-hide-users=.*/greeter-hide-users=false/' /etc/lightdm/lightdm.conf || true
-        if grep -q '^#\?display-setup-script=' /etc/lightdm/lightdm.conf; then sed -i "s|^#\?display-setup-script=.*|display-setup-script=$mon|" /etc/lightdm/lightdm.conf || true; else printf '\ndisplay-setup-script=%s\n' "$mon" >> /etc/lightdm/lightdm.conf; fi
+        if grep -q '^#\?display-setup-script=' /etc/lightdm/lightdm.conf; then
+            sed -i "s|^#\?display-setup-script=.*|display-setup-script=$mon|" /etc/lightdm/lightdm.conf || true
+        else
+            printf '\ndisplay-setup-script=%s\n' "$mon" >> /etc/lightdm/lightdm.conf
+        fi
     fi
 
     grub="/etc/default/grub"
@@ -363,7 +406,7 @@ main() {
     [ "$DO_UPGRADE" -eq 1 ] && apt upgrade -y
 
     install_if_available \
-        lxde-core locales console-setup keyboard-configuration numlockx dbus-x11 xorg x11-xserver-utils \
+        lxde-core lxterminal obconf locales console-setup keyboard-configuration numlockx dbus-x11 xorg x11-xserver-utils \
         xserver-xorg-input-libinput libfuse2t64 fuse3 arandr lightdm lightdm-gtk-greeter plymouth plymouth-themes \
         gdebi gdebi-core gvfs gvfs-backends desktop-base xdg-user-dirs gnome-themes-extra papirus-icon-theme \
         hicolor-icon-theme adwaita-icon-theme lxappearance lxtask firefox-esr firefox-esr-l10n-pt-br network-manager \
