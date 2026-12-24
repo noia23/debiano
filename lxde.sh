@@ -180,6 +180,80 @@ setup_openbox_keys_and_theme() {
         }{print}' "$rc" > "$rc.tmp" && mv "$rc.tmp" "$rc"
 }
 
+setup_lxpanel_default_theme() {
+    panel_dir="$1/.config/lxpanel/LXDE/panels"
+    panel_file="$panel_dir/panel"
+    sys_panel="/etc/xdg/lxpanel/LXDE/panels/panel"
+    mkdir -p "$panel_dir"
+
+    if [ ! -f "$panel_file" ] || [ "$FORCE_CONFIGS" -eq 1 ]; then
+        if [ -f "$sys_panel" ]; then
+            cp "$sys_panel" "$panel_file"
+        else
+            cat >"$panel_file" <<'EOF'
+Config {
+    version=2.6
+    edge=bottom
+    align=left
+    margin=0
+    widthtype=percent
+    width=100
+    height=28
+    transparent=0
+    tintcolor=#000000
+    alpha=0
+    autohide=0
+    heightwhenhidden=0
+    setdocktype=1
+    setpartialstrut=1
+    usefontcolor=0
+    usefontsize=0
+    fontcolor=#000000
+    background=0
+    backgroundfile=
+    iconsize=24
+    cgmapping=0
+}
+Plugin {
+    type=space
+    Config {
+        Size=4
+    }
+}
+Plugin {
+    type=dclock
+    Config {
+        ClockFmt=%R
+        TooltipFmt=%A %x
+        BoldFont=0
+        IconOnly=0
+        CenterText=0
+    }
+}
+EOF
+        fi
+    fi
+
+    [ -f "$panel_file" ] || return 0
+    awk '
+        BEGIN{in_clock=0}
+        /^Plugin \{/{in_clock=0}
+        /type=dclock/{in_clock=1}
+        /^(background|backgroundfile|usefontcolor|fontcolor|tintcolor|alpha)=/{
+            if($1=="background") print "    background=0"
+            else if($1=="backgroundfile") print "    backgroundfile="
+            else if($1=="usefontcolor") print "    usefontcolor=0"
+            else if($1=="alpha") print "    alpha=0"
+            next
+        }
+        in_clock && /^[[:space:]]*(Color|CustomColor|BoldFont)=/{
+            if($1=="BoldFont") print "        BoldFont=0"
+            next
+        }
+        {print}
+    ' "$panel_file" > "$panel_file.tmp" && mv "$panel_file.tmp" "$panel_file"
+}
+
 setup_lxde_configs() {
     gtk_theme="$1"; icon_theme="$2"; u="$3"; h="$4"
     bak="/tmp/debaino-backup-$(date +%Y%m%d-%H%M%S)"
@@ -187,7 +261,7 @@ setup_lxde_configs() {
     mkdir -p "$lxs" "$ob" "$pc" "$sl" "$h/.config/gtk-3.0" "$h/.config/gtk-4.0"
 
     if [ "$MODE" = "update" ] || [ "$FORCE_CONFIGS" -eq 1 ]; then
-        for f in "$lxs/autostart" "$lxs/desktop.conf" "$ob/rc.xml" "$pc/desktop-items-0.conf"; do backup_if_exists "$f" "$bak"; done
+        for f in "$lxs/autostart" "$lxs/desktop.conf" "$ob/rc.xml" "$pc/desktop-items-0.conf" "$h/.config/lxpanel/LXDE/panels/panel"; do backup_if_exists "$f" "$bak"; done
     fi
 
     if [ ! -f "$lxs/autostart" ] || [ "$FORCE_CONFIGS" -eq 1 ]; then
@@ -224,6 +298,7 @@ EOF
 
     install_blackfate_theme "$h"
     setup_openbox_keys_and_theme "$ob"
+    setup_lxpanel_default_theme "$h"
     hide_vim_entries "$h"
 
     wp="$(find_debian_wallpaper)"
