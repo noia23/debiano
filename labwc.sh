@@ -1,60 +1,72 @@
-#!/usr/bin/env bash
-set -e
+#!/bin/sh
+set -eu
 
-echo "Atualizando lista de pacotes..."
-sudo apt update
+main() {
+    # Garante que nao seja executado diretamente como root sem sudo (para nao jogar configs em /root)
+    if [ "$(id -u)" -eq 0 ]; then
+        echo "Erro: Execute este script com seu usuario normal (ele pedira senha via sudo)." >&2
+        exit 1
+    fi
 
-echo "Instalando labwc e utilitarios Wayland..."
-sudo apt install -y --no-install-recommends \
-    labwc waybar swaybg foot mako-notifier wlr-randr xwayland \
-    xdg-desktop-portal xdg-desktop-portal-wlr
+    if ! command -v sudo >/dev/null 2>&1; then
+        echo "Erro: O pacote 'sudo' nao esta instalado." >&2
+        exit 1
+    fi
 
-echo "Instalando gerenciador de login leve (greetd + tuigreet)..."
-sudo apt install -y --no-install-recommends greetd tuigreet
+    echo "Atualizando lista de pacotes..."
+    sudo apt-get update
 
-echo "Instalando servidor de audio PipeWire..."
-sudo apt install -y pipewire-audio
+    echo "Instalando labwc e utilitarios Wayland..."
+    sudo apt-get install -y --no-install-recommends \
+        labwc waybar swaybg foot mako-notifier wlr-randr xwayland \
+        xdg-desktop-portal xdg-desktop-portal-wlr
 
-echo "Instalando codecs de audio e video..."
-sudo apt install -y \
-    ffmpeg gstreamer1.0-libav \
-    gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
-    gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly \
-    gstreamer1.0-vaapi gstreamer1.0-pipewire
+    echo "Instalando gerenciador de login leve (greetd + tuigreet)..."
+    sudo apt-get install -y --no-install-recommends greetd tuigreet
 
-echo "Instalando rede, navegador, gerenciador de arquivos e temas..."
-sudo apt install -y --no-install-recommends \
-    network-manager network-manager-gnome \
-    firefox-esr thunar gvfs gvfs-backends \
-    gnome-themes-extra papirus-icon-theme
+    echo "Instalando servidor de audio PipeWire..."
+    sudo apt-get install -y pipewire-audio
 
-sudo systemctl enable NetworkManager
+    echo "Instalando codecs de audio e video..."
+    sudo apt-get install -y \
+        ffmpeg gstreamer1.0-libav \
+        gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
+        gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly \
+        gstreamer1.0-vaapi gstreamer1.0-pipewire
 
-echo "Criando script inteligente de resolucao de tela..."
-cat << 'EOF' | sudo tee /usr/local/bin/ajustar-tela-wayland > /dev/null
-#!/usr/bin/env sh
+    echo "Instalando rede, navegador, gerenciador de arquivos e temas..."
+    sudo apt-get install -y --no-install-recommends \
+        network-manager network-manager-gnome \
+        firefox-esr thunar gvfs gvfs-backends \
+        gnome-themes-extra papirus-icon-theme
+
+    sudo systemctl enable NetworkManager
+
+    echo "Criando script inteligente de resolucao de tela..."
+    sudo tee /usr/local/bin/ajustar-tela-wayland >/dev/null << 'EOF'
+#!/bin/sh
 sleep 0.5
 for out in $(wlr-randr | grep -E '^[^ ]' | awk '{print $1}'); do
     wlr-randr --output "$out" --mode 1280x720 2>/dev/null || wlr-randr --output "$out" --preferred
 done
 EOF
-sudo chmod +x /usr/local/bin/ajustar-tela-wayland
+    sudo chmod 0755 /usr/local/bin/ajustar-tela-wayland
 
-echo "Configurando tema GTK global (modo escuro e icones)..."
-sudo mkdir -p /etc/gtk-3.0
-cat << 'EOF' | sudo tee /etc/gtk-3.0/settings.ini > /dev/null
+    echo "Configurando tema GTK global (modo escuro e icones)..."
+    sudo mkdir -p /etc/gtk-3.0
+    sudo tee /etc/gtk-3.0/settings.ini >/dev/null << 'EOF'
 [Settings]
 gtk-theme-name=Adwaita-dark
 gtk-icon-theme-name=Papirus-Dark
 gtk-application-prefer-dark-theme=1
 EOF
 
-echo "Configurando o gerenciador de login greetd com tuigreet..."
-sudo mkdir -p /etc/greetd /var/cache/tuigreet
-sudo chown _greetd:_greetd /var/cache/tuigreet
-sudo chmod 0750 /var/cache/tuigreet
+    echo "Configurando o gerenciador de login greetd com tuigreet..."
+    sudo mkdir -p /etc/greetd /var/cache/tuigreet
+    sudo chown _greetd:_greetd /var/cache/tuigreet
+    sudo chmod 0750 /var/cache/tuigreet
 
-cat << 'EOF' | sudo tee /etc/greetd/config.toml > /dev/null
+    sudo tee /etc/greetd/config.toml >/dev/null << 'EOF'
 [terminal]
 vt = 1
 
@@ -63,21 +75,21 @@ command = "tuigreet --time --asterisks --remember --remember-session --cmd labwc
 user = "_greetd"
 EOF
 
-sudo systemctl enable greetd
+    sudo systemctl enable greetd
 
-echo "Criando configuracoes da sessao do usuario..."
-mkdir -p ~/.config/labwc ~/.config/gtk-3.0 ~/.config/waybar
+    echo "Criando configuracoes da sessao do usuario em $HOME..."
+    mkdir -p "$HOME/.config/labwc" "$HOME/.config/gtk-3.0" "$HOME/.config/waybar"
 
-cp /etc/gtk-3.0/settings.ini ~/.config/gtk-3.0/settings.ini
+    cp /etc/gtk-3.0/settings.ini "$HOME/.config/gtk-3.0/settings.ini"
 
-cat << 'EOF' > ~/.config/labwc/environment
+    cat << 'EOF' > "$HOME/.config/labwc/environment"
 XKB_DEFAULT_LAYOUT=br
 XKB_DEFAULT_MODEL=abnt2
 MOZ_ENABLE_WAYLAND=1
 GTK_THEME=Adwaita:dark
 EOF
 
-cat << 'EOF' > ~/.config/labwc/autostart
+    cat << 'EOF' > "$HOME/.config/labwc/autostart"
 /usr/local/bin/ajustar-tela-wayland &
 swaybg -c '#1e1e2e' &
 waybar &
@@ -85,7 +97,7 @@ mako &
 nm-applet --indicator &
 EOF
 
-cat << 'EOF' > ~/.config/waybar/config.jsonc
+    cat << 'EOF' > "$HOME/.config/waybar/config.jsonc"
 {
     "layer": "top",
     "position": "bottom",
@@ -108,7 +120,7 @@ cat << 'EOF' > ~/.config/waybar/config.jsonc
 }
 EOF
 
-cat << 'EOF' > ~/.config/waybar/style.css
+    cat << 'EOF' > "$HOME/.config/waybar/style.css"
 * {
     font-family: sans-serif;
     font-size: 13px;
@@ -132,7 +144,7 @@ window#waybar {
 }
 EOF
 
-cat << 'EOF' > ~/.config/labwc/menu.xml
+    cat << 'EOF' > "$HOME/.config/labwc/menu.xml"
 <?xml version="1.0" ?>
 <openbox_menu>
   <menu id="root-menu" label="">
@@ -156,4 +168,7 @@ cat << 'EOF' > ~/.config/labwc/menu.xml
 </openbox_menu>
 EOF
 
-echo "Tudo pronto! Reinicie o sistema (sudo reboot) para entrar pelo tuigreet."
+    echo "Tudo pronto! Reinicie o sistema (sudo reboot) para entrar pelo tuigreet."
+}
+
+main "$@"
