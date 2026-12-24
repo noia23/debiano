@@ -1,484 +1,123 @@
 #!/bin/sh
 set -eu
-
 export PATH="/usr/sbin:/sbin:/usr/bin:/bin:${PATH:-}"
 
-MODE="install"
-DO_UPGRADE=0
-DO_AUTOREMOVE=0
-FORCE_CONFIGS=0
+MODE="install"; DO_UPGRADE=0; DO_AUTOREMOVE=0; FORCE_CONFIGS=0
 
 parse_args() {
     for arg in "$@"; do
         case "$arg" in
-            --update|--sync)
-                MODE="update"
-                DO_UPGRADE=1
-                ;;
-            --install)
-                MODE="install"
-                ;;
-            --upgrade)
-                DO_UPGRADE=1
-                ;;
-            --autoremove)
-                DO_AUTOREMOVE=1
-                ;;
-            --force-configs)
-                FORCE_CONFIGS=1
-                ;;
+            --update|--sync) MODE="update"; DO_UPGRADE=1 ;;
+            --install) MODE="install" ;;
+            --upgrade) DO_UPGRADE=1 ;;
+            --autoremove) DO_AUTOREMOVE=1 ;;
+            --force-configs) FORCE_CONFIGS=1 ;;
             --help|-h)
-                cat >&2 <<'EOF'
-Uso: install-debaino.sh [opcoes]
-  --install          Forca modo instalacao limpa
-  --update, --sync   Atualiza pacotes do sistema e reaplica configuracoes com backup
-  --upgrade          Executa 'apt upgrade -y' antes de instalar extras
-  --force-configs    Sobrescreve tint2rc, jgmenu e autostart (faz backup antes)
-  --autoremove       Remove pacotes orfaos com 'apt autoremove -y'
-EOF
-                exit 0
-                ;;
+                printf '%s\n' \
+                    "Uso: install-debaino.sh [opcoes]" \
+                    "  --install        Forca modo instalacao limpa" \
+                    "  --update,--sync  Atualiza pacotes e reaplica configs com backup" \
+                    "  --upgrade        Executa 'apt upgrade -y' antes de instalar extras" \
+                    "  --force-configs  Sobrescreve tint2rc, jgmenu e autostart (com backup)" \
+                    "  --autoremove     Remove pacotes orfaos ('apt autoremove -y')" >&2
+                exit 0 ;;
         esac
     done
 }
 
 backup_if_exists() {
-    path="$1"
-    backup_root="$2"
-    if [ -e "$path" ]; then
-        rel="${path#/}"
-        mkdir -p "$backup_root/$(dirname "$rel")"
-        cp -a "$path" "$backup_root/$rel"
-    fi
+    [ -e "$1" ] || return 0
+    rel="${1#/}"
+    mkdir -p "$2/$(dirname "$rel")"
+    cp -a "$1" "$2/$rel"
 }
 
 install_if_available() {
-    avail_pkgs=""
-    missing_pkgs=""
-
-    echo "==> Verificando disponibilidade dos pacotes no APT..." >&2
+    avail=""; missing=""
     for pkg in "$@"; do
-        if apt-cache show "$pkg" >/dev/null 2>&1; then
-            avail_pkgs="$avail_pkgs $pkg"
-        else
-            missing_pkgs="$missing_pkgs $pkg"
-        fi
+        if apt-cache show "$pkg" >/dev/null 2>&1; then avail="$avail $pkg"; else missing="$missing $pkg"; fi
     done
-
-    if [ -n "$missing_pkgs" ]; then
-        echo "==> Aviso: pacotes nao encontrados no APT (pulando):$missing_pkgs" >&2
-    fi
-
-    if [ -n "$avail_pkgs" ]; then
-        echo "==> Instalando/atualizando pacotes:$avail_pkgs" >&2
-        # shellcheck disable=SC2086
-        apt install -y --no-install-recommends $avail_pkgs
-    fi
+    [ -n "$missing" ] && echo "==> Aviso: pulando pacotes ausentes:$missing" >&2
+    # shellcheck disable=SC2086
+    [ -n "$avail" ] && apt install -y --no-install-recommends $avail
 }
 
 detect_extra_pkgs() {
-    extra_pkgs=""
-
+    extra=""
     if [ -d /sys/class/power_supply ] && ls /sys/class/power_supply/BAT* >/dev/null 2>&1; then
-        extra_pkgs="$extra_pkgs upower acpi tlp cbatticon"
+        extra="$extra upower acpi tlp cbatticon"
     elif [ -d /sys/class/power_supply ]; then
-        extra_pkgs="$extra_pkgs upower"
+        extra="$extra upower"
     fi
-
-    if [ -d /sys/class/backlight ] && [ -n "$(ls -A /sys/class/backlight 2>/dev/null || true)" ]; then
-        extra_pkgs="$extra_pkgs brightnessctl"
+    [ -d /sys/class/backlight ] && [ -n "$(ls -A /sys/class/backlight 2>/dev/null || true)" ] && extra="$extra brightnessctl"
+    if ([ -d /sys/class/bluetooth ] && [ -n "$(ls -A /sys/class/bluetooth 2>/dev/null || true)" ]) \
+       || (command -v lspci >/dev/null 2>&1 && lspci | grep -qi bluetooth) \
+       || (command -v lsusb >/dev/null 2>&1 && lsusb | grep -qi bluetooth); then
+        extra="$extra blueman"
     fi
-
-    if [ -d /sys/class/bluetooth ] && [ -n "$(ls -A /sys/class/bluetooth 2>/dev/null || true)" ]; then
-        extra_pkgs="$extra_pkgs blueman"
-    elif command -v lspci >/dev/null 2>&1 && lspci | grep -qi bluetooth; then
-        extra_pkgs="$extra_pkgs blueman"
-    elif command -v lsusb >/dev/null 2>&1 && lsusb | grep -qi bluetooth; then
-        extra_pkgs="$extra_pkgs blueman"
-    fi
-
-    printf '%s\n' "$extra_pkgs"
+    printf '%s\n' "$extra"
 }
 
 resolve_target_user() {
-    target_user="${SUDO_USER:-}"
-    if [ -z "$target_user" ] || [ "$target_user" = "root" ]; then
-        target_user="$(awk -F: '$3 >= 1000 && $1 != "nobody" {print $1; exit}' /etc/passwd || true)"
-    fi
-
-    if [ -n "$target_user" ]; then
-        target_home="$(getent passwd "$target_user" | cut -d: -f6)"
-    else
-        target_user="root"
-        target_home="/root"
-    fi
-
-    printf '%s:%s\n' "$target_user" "$target_home"
+    u="${SUDO_USER:-}"
+    [ -z "$u" ] || [ "$u" = "root" ] && u="$(awk -F: '$3 >= 1000 && $1 != "nobody" {print $1; exit}' /etc/passwd || true)"
+    if [ -n "$u" ]; then h="$(getent passwd "$u" | cut -d: -f6)"; else u="root"; h="/root"; fi
+    printf '%s:%s\n' "$u" "$h"
 }
 
 detect_mode() {
-    user_info="$(resolve_target_user)"
-    target_home="${user_info##*:}"
-
-    if [ "$MODE" = "install" ] && [ -f "$target_home/.config/tint2/tint2rc" ]; then
-        echo "==> Ambiente existente detectado: ativando modo update automatico." >&2
-        MODE="update"
-        DO_UPGRADE=1
+    h="$(resolve_target_user)"; h="${h##*:}"
+    if [ "$MODE" = "install" ] && [ -f "$h/.config/tint2/tint2rc" ]; then
+        echo "==> Ambiente existente detectado: modo update automatico." >&2
+        MODE="update"; DO_UPGRADE=1
     fi
 }
 
-detect_adwaita_dark_theme() {
-    for candidate in "Adwaita-dark" "Adwaita-Dark" "Adwaita"; do
-        if [ -d "/usr/share/themes/$candidate" ]; then
-            printf '%s\n' "$candidate"
-            return 0
-        fi
-    done
-
-    found="$(find /usr/share/themes -maxdepth 1 -iname "*adwaita*dark*" -printf '%f\n' 2>/dev/null | head -n 1 || true)"
-    if [ -n "$found" ]; then
-        printf '%s\n' "$found"
-        return 0
-    fi
-
-    printf 'Adwaita-dark\n'
-}
-
-detect_papirus_icon_theme() {
-    for candidate in "Papirus-Dark" "Papirus"; do
-        if [ -d "/usr/share/icons/$candidate" ]; then
-            printf '%s\n' "$candidate"
-            return 0
-        fi
-    done
-    printf 'Papirus\n'
+detect_theme() {
+    base="$1"; shift
+    for c in "$@"; do [ -d "$base/$c" ] && { printf '%s\n' "$c"; return 0; }; done
+    printf '%s\n' "$1"
 }
 
 find_debian_wallpaper() {
-    for candidate in \
-        /usr/share/images/desktop-base/login-background.svg \
-        /usr/share/desktop-base/active-wallpaper/wallpaper/contents/images/* \
-        /usr/share/desktop-base/*/wallpaper/*.* \
-        /usr/share/backgrounds/debian*/*.* \
-        /usr/share/backgrounds/*.*
-    do
-        if [ -f "$candidate" ]; then
-            printf '%s\n' "$candidate"
-            return 0
-        fi
+    for c in /usr/share/images/desktop-base/login-background.svg \
+             /usr/share/desktop-base/active-wallpaper/wallpaper/contents/images/* \
+             /usr/share/desktop-base/*/wallpaper/*.* \
+             /usr/share/backgrounds/debian*/*.* /usr/share/backgrounds/*.*; do
+        [ -f "$c" ] && { printf '%s\n' "$c"; return 0; }
     done
-
-    if [ -d /usr/share/desktop-base ]; then
-        find /usr/share/desktop-base -type f \( -iname "*.png" -o -iname "*.jpg" -o -iname "*.jpeg" -o -iname "*.svg" \) 2>/dev/null | head -n 1 || true
-    fi
+    [ -d /usr/share/desktop-base ] && find /usr/share/desktop-base -type f \( -iname "*.png" -o -iname "*.jpg" -o -iname "*.jpeg" -o -iname "*.svg" \) 2>/dev/null | head -n 1 || true
 }
 
-setup_pt_br_locale() {
-    echo "==> Configurando idioma pt_BR.UTF-8 no sistema..." >&2
+setup_locale_and_dirs() {
+    target_user="$1"; target_home="$2"
     if [ -f /etc/locale.gen ]; then
         sed -i 's/^#\s*pt_BR\.UTF-8 UTF-8/pt_BR.UTF-8 UTF-8/' /etc/locale.gen
         grep -q '^pt_BR\.UTF-8 UTF-8' /etc/locale.gen || echo 'pt_BR.UTF-8 UTF-8' >> /etc/locale.gen
     fi
-
-    if command -v locale-gen >/dev/null 2>&1; then
-        locale-gen
-    fi
-
+    command -v locale-gen >/dev/null 2>&1 && locale-gen
     if command -v update-locale >/dev/null 2>&1; then
         update-locale LANG=pt_BR.UTF-8 LANGUAGE=pt_BR:pt:en LC_ALL=pt_BR.UTF-8 || true
     else
-        cat >/etc/default/locale <<'EOF'
-LANG=pt_BR.UTF-8
-LANGUAGE=pt_BR:pt:en
-LC_ALL=pt_BR.UTF-8
-EOF
+        printf 'LANG=pt_BR.UTF-8\nLANGUAGE=pt_BR:pt:en\nLC_ALL=pt_BR.UTF-8\n' >/etc/default/locale
     fi
-
     if [ -f /etc/default/keyboard ]; then
         sed -i 's/^XKBLAYOUT=.*/XKBLAYOUT="br"/' /etc/default/keyboard || true
         command -v setupcon >/dev/null 2>&1 && setupcon --force || true
     fi
-}
-
-setup_xdg_user_dirs() {
-    user_info="$(resolve_target_user)"
-    target_user="${user_info%%:*}"
-    target_home="${user_info##*:}"
-
-    echo "==> Atualizando diretorios do usuario com xdg-user-dirs-update..." >&2
     if command -v xdg-user-dirs-update >/dev/null 2>&1; then
         if [ "$target_user" != "root" ]; then
-            if command -v runuser >/dev/null 2>&1; then
-                runuser -u "$target_user" -- env HOME="$target_home" LANG=pt_BR.UTF-8 xdg-user-dirs-update --force || true
-            elif command -v su >/dev/null 2>&1; then
-                su -s /bin/sh "$target_user" -c "HOME=\"$target_home\" LANG=pt_BR.UTF-8 xdg-user-dirs-update --force" || true
-            fi
+            (command -v runuser >/dev/null 2>&1 && runuser -u "$target_user" -- env HOME="$target_home" LANG=pt_BR.UTF-8 xdg-user-dirs-update --force) \
+            || su -s /bin/sh "$target_user" -c "HOME=\"$target_home\" LANG=pt_BR.UTF-8 xdg-user-dirs-update --force" || true
         else
             LANG=pt_BR.UTF-8 xdg-user-dirs-update --force || true
         fi
     fi
 }
 
-setup_tint2_calendar() {
-    tint2rc_path="$1"
-
-    if [ ! -f "$tint2rc_path" ]; then
-        return 0
-    fi
-
-    if grep -q '^clock_lclick_command' "$tint2rc_path"; then
-        sed -i 's|^clock_lclick_command.*|clock_lclick_command = gsimplecal|' "$tint2rc_path"
-    else
-        printf '\nclock_lclick_command = gsimplecal\n' >> "$tint2rc_path"
-    fi
-}
-
-setup_tint2_battery() {
-    tint2rc_path="$1"
-
-    if [ ! -f "$tint2rc_path" ]; then
-        return 0
-    fi
-
-    echo "==> Removendo indicador nativo de bateria (B) do tint2 (usando cbatticon)..." >&2
-    sed -i '/^panel_items =/s/B//g' "$tint2rc_path"
-
-    awk '
-        /^#-------------------------------------$/ { pending=$0; next }
-        /^# Battery$/ { pending=""; skip=1; next }
-        skip && /^#-------------------------------------$/ { skip=0; print; next }
-        skip && /^(battery_|bat1_|bat2_|ac_connected_cmd|ac_disconnected_cmd)/ { next }
-        skip && /^[[:space:]]*$/ { next }
-        skip { skip=0 }
-        pending != "" { print pending; pending="" }
-        /^(battery_|bat1_|bat2_|ac_connected_cmd|ac_disconnected_cmd)/ { next }
-        { print }
-        END { if (pending != "") print pending }
-    ' "$tint2rc_path" > "$tint2rc_path.tmp" && mv "$tint2rc_path.tmp" "$tint2rc_path"
-}
-
-hide_vim_desktop_entry() {
-    target_home="$1"
-    user_apps_dir="$target_home/.local/share/applications"
-    sys_apps_dir="/usr/local/share/applications"
-
-    echo "==> Ocultando atalho do Vim nos menus..." >&2
-    mkdir -p "$user_apps_dir" "$sys_apps_dir"
-
-    for entry in vim.desktop gvim.desktop; do
-        if [ -f "/usr/share/applications/$entry" ]; then
-            cp "/usr/share/applications/$entry" "$user_apps_dir/$entry"
-            if grep -q '^NoDisplay=' "$user_apps_dir/$entry"; then
-                sed -i 's/^NoDisplay=.*/NoDisplay=true/' "$user_apps_dir/$entry"
-            else
-                printf 'NoDisplay=true\n' >> "$user_apps_dir/$entry"
-            fi
-
-            cp "/usr/share/applications/$entry" "$sys_apps_dir/$entry"
-            if grep -q '^NoDisplay=' "$sys_apps_dir/$entry"; then
-                sed -i 's/^NoDisplay=.*/NoDisplay=true/' "$sys_apps_dir/$entry"
-            else
-                printf 'NoDisplay=true\n' >> "$sys_apps_dir/$entry"
-            fi
-        fi
-    done
-
-    if command -v update-desktop-database >/dev/null 2>&1; then
-        update-desktop-database "$sys_apps_dir" >/dev/null 2>&1 || true
-        update-desktop-database "$user_apps_dir" >/dev/null 2>&1 || true
-    fi
-}
-
-install_blackfate_openbox_theme() {
-    target_home="$1"
-    theme_dir="$target_home/.themes/blackfate/openbox-3"
-    api_url="https://api.github.com/repos/noia23/debaino/contents/blackfate/openbox-3?ref=main"
-    raw_base="https://raw.githubusercontent.com/noia23/debaino/refs/heads/main/blackfate/openbox-3"
-
-    mkdir -p "$theme_dir"
-    echo "==> Sincronizando tema blackfate para o Openbox..." >&2
-
-    downloaded=0
-    if command -v python3 >/dev/null 2>&1; then
-        api_json="$(wget -qO- "$api_url" 2>/dev/null || true)"
-        if [ -n "$api_json" ]; then
-            entries="$(printf '%s' "$api_json" | python3 -c '
-import json, sys
-try:
-    data = json.load(sys.stdin)
-    if isinstance(data, list):
-        for item in data:
-            if item.get("type") == "file" and item.get("download_url"):
-                print(item["name"] + "\t" + item["download_url"])
-except Exception:
-    pass
-' 2>/dev/null || true)"
-            if [ -n "$entries" ]; then
-                printf '%s\n' "$entries" | while IFS='	' read -r name url; do
-                    if [ -n "$name" ] && [ -n "$url" ]; then
-                        wget -O "$theme_dir/$name" "$url" && downloaded=1 || true
-                    fi
-                done
-                downloaded=1
-            fi
-        fi
-    fi
-
-    if [ "$downloaded" -eq 0 ] || [ ! -f "$theme_dir/themerc" ]; then
-        wget -O "$theme_dir/themerc" "$raw_base/themerc" || true
-    fi
-}
-
-setup_openbox_theme() {
-    openbox_dir="$1"
-    wm_theme="$2"
-    rc_path="$openbox_dir/rc.xml"
-
-    if [ -f /etc/xdg/openbox/rc.xml ] && [ ! -f "$rc_path" ]; then
-        cp /etc/xdg/openbox/rc.xml "$rc_path"
-    fi
-
-    if [ -f "$rc_path" ] && grep -q '<theme>' "$rc_path"; then
-        awk -v theme="$wm_theme" '
-            /<theme>/ { in_theme=1; print; next }
-            /<\/theme>/ { in_theme=0; print; next }
-            in_theme && /<name>/ {
-                sub(/<name>[^<]*<\/name>/, "<name>" theme "</name>")
-            }
-            { print }
-        ' "$rc_path" > "$rc_path.tmp" && mv "$rc_path.tmp" "$rc_path"
-    fi
-}
-
-setup_openbox_printscreen() {
-    openbox_dir="$1"
-    rc_path="$openbox_dir/rc.xml"
-
-    if [ ! -f "$rc_path" ]; then
-        return 0
-    fi
-
-    echo "==> Atualizando teclas Print e Alt+Print no Openbox para xfce4-screenshooter..." >&2
-    awk '
-        BEGIN { skip_bind=0; replaced_print=0; replaced_alt_print=0 }
-        /<keybind key="Print">/ {
-            skip_bind=1
-            replaced_print=1
-            print "    <keybind key=\"Print\">"
-            print "      <action name=\"Execute\">"
-            print "        <command>xfce4-screenshooter</command>"
-            print "      </action>"
-            print "    </keybind>"
-            next
-        }
-        /<keybind key="A-Print">/ {
-            skip_bind=1
-            replaced_alt_print=1
-            print "    <keybind key=\"A-Print\">"
-            print "      <action name=\"Execute\">"
-            print "        <command>xfce4-screenshooter -r</command>"
-            print "      </action>"
-            print "    </keybind>"
-            next
-        }
-        skip_bind && /<\/keybind>/ { skip_bind=0; next }
-        skip_bind { next }
-        /<\/keyboard>/ {
-            if (!replaced_print) {
-                print "    <keybind key=\"Print\">"
-                print "      <action name=\"Execute\">"
-                print "        <command>xfce4-screenshooter</command>"
-                print "      </action>"
-                print "    </keybind>"
-            }
-            if (!replaced_alt_print) {
-                print "    <keybind key=\"A-Print\">"
-                print "      <action name=\"Execute\">"
-                print "        <command>xfce4-screenshooter -r</command>"
-                print "      </action>"
-                print "    </keybind>"
-            }
-        }
-        { print }
-    ' "$rc_path" > "$rc_path.tmp" && mv "$rc_path.tmp" "$rc_path"
-}
-
-setup_openbox_autostart() {
-    autostart_path="$1"
-
-    if [ ! -f "$autostart_path" ] || [ "$FORCE_CONFIGS" -eq 1 ]; then
-        echo "==> Criando autostart do Openbox..." >&2
-        cat >"$autostart_path" <<'EOF'
-if [ -x "$HOME/.screenlayout/monitor.sh" ]; then
-    "$HOME/.screenlayout/monitor.sh"
-fi
-if command -v numlockx >/dev/null 2>&1; then
-    numlockx on || true
-fi
-if command -v xss-lock >/dev/null 2>&1 && command -v xsecurelock >/dev/null 2>&1; then
-    xss-lock -l -- env XSECURELOCK_PAM_SERVICE=lightdm xsecurelock &
-fi
-if command -v xfce4-power-manager >/dev/null 2>&1; then
-    xfce4-power-manager &
-fi
-if command -v cbatticon >/dev/null 2>&1; then
-    cbatticon -u 5 &
-fi
-lxpolkit &
-tint2 &
-pcmanfm --desktop &
-nm-applet &
-volumeicon &
-EOF
-        return 0
-    fi
-
-    if ! grep -q 'xfce4-power-manager' "$autostart_path"; then
-        echo "==> Adicionando xfce4-power-manager ao autostart do Openbox..." >&2
-        cat >>"$autostart_path" <<'EOF'
-if command -v xfce4-power-manager >/dev/null 2>&1; then
-    xfce4-power-manager &
-fi
-EOF
-    fi
-
-    if ! grep -q 'cbatticon' "$autostart_path"; then
-        echo "==> Adicionando cbatticon ao autostart do Openbox..." >&2
-        cat >>"$autostart_path" <<'EOF'
-if command -v cbatticon >/dev/null 2>&1; then
-    cbatticon -u 5 &
-fi
-EOF
-    fi
-}
-
-setup_jgmenu_lock_entry() {
-    append_file="$1"
-
-    if [ ! -f "$append_file" ]; then
-        return 0
-    fi
-
-    lock_line="Bloquear Tela,sh -c 'if command -v xsecurelock >/dev/null 2>&1; then env XSECURELOCK_PAM_SERVICE=lightdm xsecurelock; elif command -v dm-tool >/dev/null 2>&1; then dm-tool lock; elif command -v light-locker-command >/dev/null 2>&1; then light-locker-command -l; fi',system-lock-screen"
-
-    echo "==> Atualizando botao Bloquear Tela no append.csv do jgmenu..." >&2
-    if grep -q '^Bloquear Tela,' "$append_file"; then
-        awk -v line="$lock_line" '
-            /^Bloquear Tela,/ { print line; next }
-            { print }
-        ' "$append_file" > "$append_file.tmp" && mv "$append_file.tmp" "$append_file"
-    else
-        printf '%s\n' "$lock_line" >> "$append_file"
-    fi
-}
-
-setup_touchpad_config() {
-    conf_dir="/etc/X11/xorg.conf.d"
-    conf_file="$conf_dir/40-libinput-touchpad.conf"
-
-    echo "==> Configurando touchpad para notebook (libinput)..." >&2
-    mkdir -p "$conf_dir"
-    cat >"$conf_file" <<'EOF'
+setup_touchpad() {
+    mkdir -p /etc/X11/xorg.conf.d
+    cat >/etc/X11/xorg.conf.d/40-libinput-touchpad.conf <<'EOF'
 Section "InputClass"
     Identifier "libinput touchpad catchall"
     MatchIsTouchpad "on"
@@ -495,440 +134,206 @@ EndSection
 EOF
 }
 
-setup_screenlayout_scripts() {
-    target_home="$1"
-    screenlayout_dir="$target_home/.screenlayout"
-    mkdir -p "$screenlayout_dir"
-
-    if [ ! -f "$screenlayout_dir/monitor.sh" ]; then
-        cat >"$screenlayout_dir/monitor.sh" <<'EOF'
-#!/bin/sh
-# Salve sua resolucao via arandr em ~/.screenlayout/monitor.sh para persistir na sessao.
-if command -v xrandr >/dev/null 2>&1; then
-    xrandr --auto
-fi
-EOF
-    fi
-    chmod 755 "$screenlayout_dir/monitor.sh"
-    chmod 755 "$screenlayout_dir"
+hide_vim_entries() {
+    mkdir -p "$1/.local/share/applications" /usr/local/share/applications
+    for e in vim.desktop gvim.desktop; do
+        [ -f "/usr/share/applications/$e" ] || continue
+        for d in "$1/.local/share/applications" /usr/local/share/applications; do
+            cp "/usr/share/applications/$e" "$d/$e"
+            if grep -q '^NoDisplay=' "$d/$e"; then sed -i 's/^NoDisplay=.*/NoDisplay=true/' "$d/$e"; else echo 'NoDisplay=true' >> "$d/$e"; fi
+        done
+    done
+    command -v update-desktop-database >/dev/null 2>&1 && { update-desktop-database /usr/local/share/applications >/dev/null 2>&1 || true; update-desktop-database "$1/.local/share/applications" >/dev/null 2>&1 || true; }
 }
 
-repair_user_ownership() {
-    target_user="$1"
-    target_home="$2"
-
-    if [ "$target_user" = "root" ] || [ ! -d "$target_home" ]; then
-        return 0
-    fi
-
-    echo "==> Reparando permissoes de propriedade em $target_home/.config, .cache e .local..." >&2
-    for dir in \
-        "$target_home/.config" \
-        "$target_home/.cache" \
-        "$target_home/.local" \
-        "$target_home/.screenlayout" \
-        "$target_home/.themes"
-    do
-        if [ -e "$dir" ]; then
-            chown -R "$target_user:$target_user" "$dir" || true
+install_blackfate_theme() {
+    dir="$1/.themes/blackfate/openbox-3"
+    raw="https://raw.githubusercontent.com/noia23/debaino/refs/heads/main/blackfate/openbox-3"
+    mkdir -p "$dir"; downloaded=0
+    if command -v python3 >/dev/null 2>&1; then
+        api_json="$(wget -qO- "https://api.github.com/repos/noia23/debaino/contents/blackfate/openbox-3?ref=main" 2>/dev/null || true)"
+        if [ -n "$api_json" ]; then
+            entries="$(printf '%s' "$api_json" | python3 -c 'import json,sys
+for i in json.load(sys.stdin):
+    if i.get("type")=="file" and i.get("download_url"): print(i["name"]+"\t"+i["download_url"])' 2>/dev/null || true)"
+            tab="$(printf '\t')"
+            [ -n "$entries" ] && { printf '%s\n' "$entries" | while IFS="$tab" read -r n u; do [ -n "$n" ] && [ -n "$u" ] && wget -O "$dir/$n" "$u" || true; done; downloaded=1; }
         fi
-    done
+    fi
+    [ "$downloaded" -eq 0 ] || [ ! -f "$dir/themerc" ] && wget -O "$dir/themerc" "$raw/themerc" || true
+}
 
-    if [ -f "$target_home/.gtkrc-2.0" ]; then
-        chown "$target_user:$target_user" "$target_home/.gtkrc-2.0" || true
+setup_openbox() {
+    ob="$1"; rc="$ob/rc.xml"; as="$ob/autostart"
+    [ -f /etc/xdg/openbox/rc.xml ] && [ ! -f "$rc" ] && cp /etc/xdg/openbox/rc.xml "$rc"
+    if [ -f "$rc" ]; then
+        grep -q '<theme>' "$rc" && awk -v t="blackfate" '/<theme>/{i=1;print;next}/<\/theme>/{i=0;print;next}i&&/<name>/{sub(/<name>[^<]*<\/name>/,"<name>"t"</name>")}{print}' "$rc" > "$rc.tmp" && mv "$rc.tmp" "$rc"
+        awk '
+            BEGIN{s=0;p=0;a=0}
+            /<keybind key="Print">/{s=1;p=1;print "    <keybind key=\"Print\">\n      <action name=\"Execute\">\n        <command>xfce4-screenshooter</command>\n      </action>\n    </keybind>";next}
+            /<keybind key="A-Print">/{s=1;a=1;print "    <keybind key=\"A-Print\">\n      <action name=\"Execute\">\n        <command>xfce4-screenshooter -r</command>\n      </action>\n    </keybind>";next}
+            s&&/<\/keybind>/{s=0;next} s{next}
+            /<\/keyboard>/{
+                if(!p) print "    <keybind key=\"Print\">\n      <action name=\"Execute\">\n        <command>xfce4-screenshooter</command>\n      </action>\n    </keybind>"
+                if(!a) print "    <keybind key=\"A-Print\">\n      <action name=\"Execute\">\n        <command>xfce4-screenshooter -r</command>\n      </action>\n    </keybind>"
+            }{print}' "$rc" > "$rc.tmp" && mv "$rc.tmp" "$rc"
+    fi
+    if [ ! -f "$as" ] || [ "$FORCE_CONFIGS" -eq 1 ]; then
+        cat >"$as" <<'EOF'
+[ -x "$HOME/.screenlayout/monitor.sh" ] && "$HOME/.screenlayout/monitor.sh"
+command -v xset >/dev/null 2>&1 && xset s off -dpms || true
+command -v numlockx >/dev/null 2>&1 && numlockx on || true
+if command -v xss-lock >/dev/null 2>&1 && command -v xsecurelock >/dev/null 2>&1; then
+    xss-lock -l -- sh -c 'env XSECURELOCK_PAM_SERVICE=lightdm xsecurelock; if [ -x "$HOME/.screenlayout/monitor.sh" ]; then "$HOME/.screenlayout/monitor.sh"; elif command -v xrandr >/dev/null 2>&1; then xrandr --auto; fi' &
+fi
+command -v xfce4-power-manager >/dev/null 2>&1 && xfce4-power-manager &
+command -v cbatticon >/dev/null 2>&1 && cbatticon -u 5 &
+lxpolkit &
+tint2 &
+pcmanfm --desktop &
+nm-applet &
+if command -v pasystray >/dev/null 2>&1; then pasystray & elif command -v volumeicon >/dev/null 2>&1; then volumeicon & fi
+EOF
+    else
+        grep -q 'xset s off -dpms' "$as" || echo 'command -v xset >/dev/null 2>&1 && xset s off -dpms || true' >> "$as"
+        grep -q 'xfce4-power-manager' "$as" || echo 'command -v xfce4-power-manager >/dev/null 2>&1 && xfce4-power-manager &' >> "$as"
+        grep -q 'cbatticon' "$as" || echo 'command -v cbatticon >/dev/null 2>&1 && cbatticon -u 5 &' >> "$as"
+        if grep -q 'volumeicon' "$as" && ! grep -q 'pasystray' "$as"; then
+            sed -i 's/volumeicon &/pasystray \&/' "$as"
+        fi
     fi
 }
 
 setup_user_configs() {
-    gtk_theme="$1"
-    icon_theme="$2"
-
-    user_info="$(resolve_target_user)"
-    target_user="${user_info%%:*}"
-    target_home="${user_info##*:}"
-
-    backup_dir="/tmp/debaino-backup-$(date +%Y%m%d-%H%M%S)"
-    tint2_dir="$target_home/.config/tint2"
-    jgmenu_dir="$target_home/.config/jgmenu"
-    openbox_dir="$target_home/.config/openbox"
-    pcmanfm_dir="$target_home/.config/pcmanfm/default"
-    gtk3_dir="$target_home/.config/gtk-3.0"
-    gtk4_dir="$target_home/.config/gtk-4.0"
-    mkdir -p "$tint2_dir" "$jgmenu_dir" "$openbox_dir" "$pcmanfm_dir" "$gtk3_dir" "$gtk4_dir"
+    gtk_theme="$1"; icon_theme="$2"; u="$3"; h="$4"
+    bak="/tmp/debaino-backup-$(date +%Y%m%d-%H%M%S)"
+    t2="$h/.config/tint2"; jg="$h/.config/jgmenu"; ob="$h/.config/openbox"
+    pc="$h/.config/pcmanfm/default"; sl="$h/.screenlayout"
+    mkdir -p "$t2" "$jg" "$ob" "$pc" "$sl" "$h/.config/gtk-3.0" "$h/.config/gtk-4.0"
 
     if [ "$MODE" = "update" ] || [ "$FORCE_CONFIGS" -eq 1 ]; then
-        echo "==> Fazendo backup de configuracoes em $backup_dir..." >&2
-        backup_if_exists "$tint2_dir/tint2rc" "$backup_dir"
-        backup_if_exists "$jgmenu_dir/append.csv" "$backup_dir"
-        backup_if_exists "$jgmenu_dir/jgmenurc" "$backup_dir"
-        backup_if_exists "$openbox_dir/rc.xml" "$backup_dir"
-        backup_if_exists "$openbox_dir/autostart" "$backup_dir"
+        for f in "$t2/tint2rc" "$jg/append.csv" "$jg/jgmenurc" "$ob/rc.xml" "$ob/autostart"; do backup_if_exists "$f" "$bak"; done
     fi
 
-    echo "==> Sincronizando configuracoes do tint2 e jgmenu..." >&2
-    if [ ! -f "$tint2_dir/tint2rc" ] || [ "$FORCE_CONFIGS" -eq 1 ] || [ "$MODE" = "update" ]; then
-        wget -O "$tint2_dir/tint2rc" \
-            "https://raw.githubusercontent.com/noia23/debaino/refs/heads/main/tint2/tint2rc"
-    fi
-    setup_tint2_calendar "$tint2_dir/tint2rc"
-    setup_tint2_battery "$tint2_dir/tint2rc"
+    base="https://raw.githubusercontent.com/noia23/debaino/refs/heads/main"
+    for item in "tint2/tint2rc:$t2/tint2rc" "jgmenu/append.csv:$jg/append.csv" "jgmenu/jgmenurc:$jg/jgmenurc"; do
+        dst="${item#*:}"; src="${item%%:*}"
+        [ ! -f "$dst" ] || [ "$FORCE_CONFIGS" -eq 1 ] || [ "$MODE" = "update" ] && wget -O "$dst" "$base/$src"
+    done
 
-    if [ ! -f "$jgmenu_dir/append.csv" ] || [ "$FORCE_CONFIGS" -eq 1 ] || [ "$MODE" = "update" ]; then
-        wget -O "$jgmenu_dir/append.csv" \
-            "https://raw.githubusercontent.com/noia23/debaino/refs/heads/main/jgmenu/append.csv"
-    fi
-    setup_jgmenu_lock_entry "$jgmenu_dir/append.csv"
-
-    if [ ! -f "$jgmenu_dir/jgmenurc" ] || [ "$FORCE_CONFIGS" -eq 1 ] || [ "$MODE" = "update" ]; then
-        wget -O "$jgmenu_dir/jgmenurc" \
-            "https://raw.githubusercontent.com/noia23/debaino/refs/heads/main/jgmenu/jgmenurc"
+    if [ -f "$t2/tint2rc" ]; then
+        if grep -q '^clock_lclick_command' "$t2/tint2rc"; then sed -i 's|^clock_lclick_command.*|clock_lclick_command = gsimplecal|' "$t2/tint2rc"; else echo 'clock_lclick_command = gsimplecal' >> "$t2/tint2rc"; fi
+        sed -i '/^panel_items =/s/B//g' "$t2/tint2rc"
+        awk '/^#-------------------------------------$/{p=$0;next}/^# Battery$/{p="";s=1;next}s&&/^#-------------------------------------$/{s=0;print;next}s&&/^(battery_|bat1_|bat2_|ac_connected_cmd|ac_disconnected_cmd)/{next}s&&/^[[:space:]]*$/{next}s{s=0}p!=""{print p;p=""}/^(battery_|bat1_|bat2_|ac_connected_cmd|ac_disconnected_cmd)/{next}{print}END{if(p!="")print p}' "$t2/tint2rc" > "$t2/tint2rc.tmp" && mv "$t2/tint2rc.tmp" "$t2/tint2rc"
     fi
 
-    echo "==> Aplicando tema $gtk_theme e icones $icon_theme para o usuario..." >&2
-    cat >"$target_home/.gtkrc-2.0" <<EOF
-gtk-theme-name="$gtk_theme"
-gtk-icon-theme-name="$icon_theme"
-gtk-font-name="Noto Sans 10"
-gtk-button-images=1
-gtk-menu-images=1
-EOF
-
-    cat >"$gtk3_dir/settings.ini" <<EOF
-[Settings]
-gtk-theme-name=$gtk_theme
-gtk-icon-theme-name=$icon_theme
-gtk-font-name=Noto Sans 10
-gtk-application-prefer-dark-theme=1
-EOF
-
-    cat >"$gtk4_dir/settings.ini" <<EOF
-[Settings]
-gtk-theme-name=$gtk_theme
-gtk-icon-theme-name=$icon_theme
-gtk-font-name=Noto Sans 10
-gtk-application-prefer-dark-theme=1
-EOF
-
-    cat >"$openbox_dir/environment" <<'EOF'
-export LANG=pt_BR.UTF-8
-export LANGUAGE=pt_BR:pt:en
-export LC_ALL=pt_BR.UTF-8
-EOF
-
-    install_blackfate_openbox_theme "$target_home"
-    setup_openbox_theme "$openbox_dir" "blackfate"
-    setup_openbox_printscreen "$openbox_dir"
-    setup_screenlayout_scripts "$target_home"
-    hide_vim_desktop_entry "$target_home"
-    setup_openbox_autostart "$openbox_dir/autostart"
-
-    wallpaper="$(find_debian_wallpaper)"
-    if [ -n "$wallpaper" ]; then
-        echo "==> Aplicando papel de parede: $wallpaper" >&2
-        cat >"$pcmanfm_dir/desktop-items-0.conf" <<EOF
-[*]
-wallpaper_mode=stretch
-wallpaper=$wallpaper
-desktop_bg=#2e3436
-desktop_fg=#ffffff
-desktop_shadow=#000000
-show_wm_menu=0
-sort=mtime;ascending;
-show_documents=0
-show_trash=1
-show_mounts=1
-EOF
-    else
-        echo "==> Aviso: papel de parede nao encontrado em /usr/share." >&2
+    if [ -f "$jg/append.csv" ]; then
+        lock="Bloquear Tela,sh -c 'if command -v xsecurelock >/dev/null 2>&1; then env XSECURELOCK_PAM_SERVICE=lightdm xsecurelock; elif command -v dm-tool >/dev/null 2>&1; then dm-tool lock; elif command -v light-locker-command >/dev/null 2>&1; then light-locker-command -l; fi',system-lock-screen"
+        if grep -q '^Bloquear Tela,' "$jg/append.csv"; then awk -v l="$lock" '/^Bloquear Tela,/{print l;next}{print}' "$jg/append.csv" > "$jg/append.csv.tmp" && mv "$jg/append.csv.tmp" "$jg/append.csv"; else printf '%s\n' "$lock" >> "$jg/append.csv"; fi
     fi
 
-    repair_user_ownership "$target_user" "$target_home"
+    printf 'gtk-theme-name="%s"\ngtk-icon-theme-name="%s"\ngtk-font-name="Noto Sans 10"\ngtk-button-images=1\ngtk-menu-images=1\n' "$gtk_theme" "$icon_theme" >"$h/.gtkrc-2.0"
+    for g in gtk-3.0 gtk-4.0; do
+        printf '[Settings]\ngtk-theme-name=%s\ngtk-icon-theme-name=%s\ngtk-font-name=Noto Sans 10\ngtk-application-prefer-dark-theme=1\n' "$gtk_theme" "$icon_theme" >"$h/.config/$g/settings.ini"
+    done
+    printf 'export LANG=pt_BR.UTF-8\nexport LANGUAGE=pt_BR:pt:en\nexport LC_ALL=pt_BR.UTF-8\n' >"$ob/environment"
 
-    printf '%s\n' "$wallpaper:$target_home"
-}
+    [ ! -f "$sl/monitor.sh" ] && printf '#!/bin/sh\ncommand -v xrandr >/dev/null 2>&1 && xrandr --auto\n' >"$sl/monitor.sh"
+    chmod 755 "$sl" "$sl/monitor.sh"
 
-setup_grub_splash() {
-    grub_file="/etc/default/grub"
-    backup_dir="/tmp/debaino-backup-$(date +%Y%m%d-%H%M%S)"
+    install_blackfate_theme "$h"
+    setup_openbox "$ob"
+    hide_vim_entries "$h"
 
-    if [ ! -f "$grub_file" ]; then
-        echo "==> Aviso: /etc/default/grub nao encontrado; pulando splash do GRUB." >&2
-        return 0
+    wp="$(find_debian_wallpaper)"
+    if [ -n "$wp" ]; then
+        printf '[*]\nwallpaper_mode=stretch\nwallpaper=%s\ndesktop_bg=#2e3436\ndesktop_fg=#ffffff\ndesktop_shadow=#000000\nshow_wm_menu=0\nsort=mtime;ascending;\nshow_documents=0\nshow_trash=1\nshow_mounts=1\n' "$wp" >"$pc/desktop-items-0.conf"
     fi
 
-    desired_line='GRUB_CMDLINE_LINUX_DEFAULT="quiet splash"'
-    current_line="$(grep '^GRUB_CMDLINE_LINUX_DEFAULT=' "$grub_file" 2>/dev/null | head -n 1 || true)"
-
-    if [ "$current_line" = "$desired_line" ]; then
-        echo "==> GRUB ja esta com GRUB_CMDLINE_LINUX_DEFAULT=\"quiet splash\"." >&2
-        return 0
+    if [ "$u" != "root" ] && [ -d "$h" ]; then
+        for d in "$h/.config" "$h/.cache" "$h/.local" "$sl" "$h/.themes" "$h/.gtkrc-2.0"; do [ -e "$d" ] && chown -R "$u:$u" "$d" || true; done
     fi
-
-    echo "==> Atualizando GRUB_CMDLINE_LINUX_DEFAULT para \"quiet splash\"..." >&2
-    backup_if_exists "$grub_file" "$backup_dir"
-
-    awk '
-        BEGIN { done = 0 }
-        /^GRUB_CMDLINE_LINUX_DEFAULT=/ {
-            print "GRUB_CMDLINE_LINUX_DEFAULT=\"quiet splash\""
-            done = 1
-            next
-        }
-        { print }
-        END {
-            if (!done) print "GRUB_CMDLINE_LINUX_DEFAULT=\"quiet splash\""
-        }
-    ' "$grub_file" > "$grub_file.tmp" && mv "$grub_file.tmp" "$grub_file"
-
-    echo "==> Atualizando configuracao do GRUB..." >&2
-    if command -v update-grub >/dev/null 2>&1; then
-        update-grub || true
-    elif command -v grub-mkconfig >/dev/null 2>&1; then
-        grub-mkconfig -o /boot/grub/grub.cfg || true
-    fi
+    printf '%s\n' "$wp"
 }
 
 setup_display_and_boot() {
-    gtk_theme="$1"
-    icon_theme="$2"
-    wallpaper="$3"
-    target_home="$4"
-    monitor_script="$target_home/.screenlayout/monitor.sh"
-
-    echo "==> Configurando LightDM ($gtk_theme, $icon_theme, resolucao e lista de usuarios)..." >&2
+    gtk_theme="$1"; icon_theme="$2"; wp="$3"; mon="$4/.screenlayout/monitor.sh"
     mkdir -p /etc/lightdm/lightdm-gtk-greeter.conf.d /etc/lightdm/lightdm.conf.d
     rm -f /etc/lightdm/lightdm-gtk-greeter.conf.d/99-orchis.conf
+    {
+        printf '[greeter]\ntheme-name = %s\nicon-theme-name = %s\nhide-user-list = false\n' "$gtk_theme" "$icon_theme"
+        [ -n "$wp" ] && printf 'background = %s\n' "$wp"
+    } >/etc/lightdm/lightdm-gtk-greeter.conf.d/99-adwaita-dark.conf
 
-    if [ -n "$wallpaper" ]; then
-        cat >/etc/lightdm/lightdm-gtk-greeter.conf.d/99-adwaita-dark.conf <<EOF
-[greeter]
-theme-name = $gtk_theme
-icon-theme-name = $icon_theme
-background = $wallpaper
-hide-user-list = false
-EOF
-    else
-        cat >/etc/lightdm/lightdm-gtk-greeter.conf.d/99-adwaita-dark.conf <<EOF
-[greeter]
-theme-name = $gtk_theme
-icon-theme-name = $icon_theme
-hide-user-list = false
-EOF
-    fi
-
-    if [ -f /etc/lightdm/lightdm-gtk-greeter.conf ]; then
-        sed -i "s/^#\?theme-name=.*/theme-name = $gtk_theme/" /etc/lightdm/lightdm-gtk-greeter.conf || true
-        sed -i "s/^#\?icon-theme-name=.*/icon-theme-name = $icon_theme/" /etc/lightdm/lightdm-gtk-greeter.conf || true
-        sed -i "s/^#\?hide-user-list=.*/hide-user-list = false/" /etc/lightdm/lightdm-gtk-greeter.conf || true
-    fi
-
-    cat >/etc/lightdm/lightdm.conf.d/50-greeter-users.conf <<'EOF'
-[Seat:*]
-greeter-session=lightdm-gtk-greeter
-greeter-hide-users=false
-EOF
-
-    cat >/etc/lightdm/lightdm.conf.d/60-resolution.conf <<EOF
-[Seat:*]
-display-setup-script=$monitor_script
-EOF
-
+    [ -f /etc/lightdm/lightdm-gtk-greeter.conf ] && sed -i -e "s/^#\?theme-name=.*/theme-name = $gtk_theme/" -e "s/^#\?icon-theme-name=.*/icon-theme-name = $icon_theme/" -e "s/^#\?hide-user-list=.*/hide-user-list = false/" /etc/lightdm/lightdm-gtk-greeter.conf || true
+    printf '[Seat:*]\ngreeter-session=lightdm-gtk-greeter\ngreeter-hide-users=false\n' >/etc/lightdm/lightdm.conf.d/50-greeter-users.conf
+    printf '[Seat:*]\ndisplay-setup-script=%s\n' "$mon" >/etc/lightdm/lightdm.conf.d/60-resolution.conf
     if [ -f /etc/lightdm/lightdm.conf ]; then
-        sed -i 's/^#\?greeter-session=.*/greeter-session=lightdm-gtk-greeter/' /etc/lightdm/lightdm.conf || true
-        sed -i 's/^#\?greeter-hide-users=.*/greeter-hide-users=false/' /etc/lightdm/lightdm.conf || true
-        if grep -q '^#\?display-setup-script=' /etc/lightdm/lightdm.conf; then
-            sed -i "s|^#\?display-setup-script=.*|display-setup-script=$monitor_script|" /etc/lightdm/lightdm.conf || true
-        else
-            printf '\ndisplay-setup-script=%s\n' "$monitor_script" >> /etc/lightdm/lightdm.conf
-        fi
+        sed -i -e 's/^#\?greeter-session=.*/greeter-session=lightdm-gtk-greeter/' -e 's/^#\?greeter-hide-users=.*/greeter-hide-users=false/' /etc/lightdm/lightdm.conf || true
+        if grep -q '^#\?display-setup-script=' /etc/lightdm/lightdm.conf; then sed -i "s|^#\?display-setup-script=.*|display-setup-script=$mon|" /etc/lightdm/lightdm.conf || true; else printf '\ndisplay-setup-script=%s\n' "$mon" >> /etc/lightdm/lightdm.conf; fi
     fi
 
-    setup_grub_splash
-
-    echo "==> Configurando Plymouth (tema spinfinity)..." >&2
-    plymouth_cmd="/usr/sbin/plymouth-set-default-theme"
-    if [ ! -x "$plymouth_cmd" ] && command -v plymouth-set-default-theme >/dev/null 2>&1; then
-        plymouth_cmd="$(command -v plymouth-set-default-theme)"
+    grub="/etc/default/grub"
+    if [ -f "$grub" ] && [ "$(grep '^GRUB_CMDLINE_LINUX_DEFAULT=' "$grub" | head -n 1 || true)" != 'GRUB_CMDLINE_LINUX_DEFAULT="quiet splash"' ]; then
+        backup_if_exists "$grub" "/tmp/debaino-backup-$(date +%Y%m%d-%H%M%S)"
+        awk 'BEGIN{d=0}/^GRUB_CMDLINE_LINUX_DEFAULT=/{print "GRUB_CMDLINE_LINUX_DEFAULT=\"quiet splash\"";d=1;next}{print}END{if(!d)print "GRUB_CMDLINE_LINUX_DEFAULT=\"quiet splash\""}' "$grub" > "$grub.tmp" && mv "$grub.tmp" "$grub"
+        (command -v update-grub >/dev/null 2>&1 && update-grub) || (command -v grub-mkconfig >/dev/null 2>&1 && grub-mkconfig -o /boot/grub/grub.cfg) || true
     fi
 
-    if [ -x "$plymouth_cmd" ]; then
-        if [ -d /usr/share/plymouth/themes/spinfinity ]; then
-            "$plymouth_cmd" -R spinfinity || "$plymouth_cmd" spinfinity || true
-        else
-            echo "==> Aviso: tema spinfinity nao encontrado em /usr/share/plymouth/themes." >&2
-            "$plymouth_cmd" -R || true
-        fi
-    else
-        echo "==> Aviso: plymouth-set-default-theme nao encontrado." >&2
+    ply="/usr/sbin/plymouth-set-default-theme"
+    [ ! -x "$ply" ] && command -v plymouth-set-default-theme >/dev/null 2>&1 && ply="$(command -v plymouth-set-default-theme)"
+    if [ -x "$ply" ]; then
+        if [ -d /usr/share/plymouth/themes/spinfinity ]; then "$ply" -R spinfinity || "$ply" spinfinity || true; else "$ply" -R || true; fi
     fi
 }
 
 setup_services() {
-    echo "==> Habilitando servicos..." >&2
     systemctl enable --now cups avahi-daemon NetworkManager || true
-
-    if [ -d /sys/class/power_supply ] && ls /sys/class/power_supply/BAT* >/dev/null 2>&1; then
-        if dpkg -s tlp >/dev/null 2>&1 && systemctl list-unit-files tlp.service >/dev/null 2>&1; then
-            systemctl enable --now tlp || true
-        fi
+    if [ -d /sys/class/power_supply ] && ls /sys/class/power_supply/BAT* >/dev/null 2>&1 && dpkg -s tlp >/dev/null 2>&1 && systemctl list-unit-files tlp.service >/dev/null 2>&1; then
+        systemctl enable --now tlp || true
     fi
-
-    if [ -f /etc/NetworkManager/NetworkManager.conf ] && ! grep -q '^\[ifupdown\]' /etc/NetworkManager/NetworkManager.conf; then
-        cat >>/etc/NetworkManager/NetworkManager.conf <<'EOF'
-
-[ifupdown]
-managed=true
-EOF
-    fi
-
+    [ -f /etc/NetworkManager/NetworkManager.conf ] && ! grep -q '^\[ifupdown\]' /etc/NetworkManager/NetworkManager.conf && printf '\n[ifupdown]\nmanaged=true\n' >>/etc/NetworkManager/NetworkManager.conf
     if command -v gtk-update-icon-cache >/dev/null 2>&1; then
-        for d in /usr/share/icons/*; do
-            if [ -f "$d/index.theme" ]; then
-                gtk-update-icon-cache -q -t -f "$d" || true
-            fi
-        done
+        for d in /usr/share/icons/*; do [ -f "$d/index.theme" ] && gtk-update-icon-cache -q -t -f "$d" || true; done
     fi
 }
 
 main() {
-    parse_args "$@"
-    detect_mode
-
-    if [ "$(id -u)" -ne 0 ]; then
-        echo "Execute com sudo ou como root (ex.: sudo -v && wget -O- \"URL\" | sudo sh)." >&2
-        exit 1
-    fi
-
+    parse_args "$@"; detect_mode
+    [ "$(id -u)" -ne 0 ] && { echo "Execute com sudo ou como root." >&2; exit 1; }
     export DEBIAN_FRONTEND=noninteractive
 
-    echo "==> Atualizando indices do APT..." >&2
     apt update
-
-    if [ "$DO_UPGRADE" -eq 1 ]; then
-        echo "==> Atualizando pacotes do sistema (apt upgrade -y)..." >&2
-        apt upgrade -y
-    fi
+    [ "$DO_UPGRADE" -eq 1 ] && apt upgrade -y
 
     install_if_available \
-        locales \
-        console-setup \
-        keyboard-configuration \
-        numlockx \
-        dbus-x11 \
-        xorg \
-        x11-xserver-utils \
-        xserver-xorg-input-libinput \
-        libfuse2t64 \
-        fuse3 \
-        arandr \
-        lightdm \
-        lightdm-gtk-greeter \
-        plymouth \
-        plymouth-themes \
-        openbox \
-        tint2 \
-        obconf \
-        jgmenu \
-        gsimplecal \
-        sakura \
-        pcmanfm \
-        gdebi \
-        gdebi-core \
-        gvfs \
-        gvfs-backends \
-        desktop-base \
-        xdg-user-dirs \
-        gnome-themes-extra \
-        papirus-icon-theme \
-        hicolor-icon-theme \
-        adwaita-icon-theme \
-        lxappearance \
-        lxtask \
-        firefox-esr \
-        firefox-esr-l10n-pt-br \
-        network-manager \
-        network-manager-gnome \
-        pipewire \
-        pipewire-pulse \
-        wireplumber \
-        pavucontrol \
-        volumeicon-alsa \
-        xfce4-power-manager \
-        cbatticon \
-        light-locker \
-        xsecurelock \
-        xss-lock \
-        galculator \
-        feh \
-        xfce4-screenshooter \
-        mousepad \
-        lxpolkit \
-        ffmpeg \
-        libavcodec-extra \
-        gstreamer1.0-plugins-base \
-        gstreamer1.0-plugins-good \
-        gstreamer1.0-plugins-bad \
-        gstreamer1.0-plugins-ugly \
-        gstreamer1.0-libav \
-        mesa-va-drivers \
-        fonts-noto-core \
-        fonts-noto-color-emoji \
-        fonts-liberation \
-        fonts-dejavu-core \
-        fonts-roboto \
-        fonts-font-awesome \
-        xarchiver \
-        zip \
-        unzip \
-        7zip \
-        bzip2 \
-        xz-utils \
-        zstd \
-        unar \
-        udisks2 \
-        ntfs-3g \
-        exfatprogs \
-        dosfstools \
-        e2fsprogs \
-        btrfs-progs \
-        xfsprogs \
-        cups \
-        cups-client \
-        cups-bsd \
-        cups-filters \
-        system-config-printer \
-        printer-driver-all \
-        avahi-daemon \
-        ipp-usb \
-        hplip
+        locales console-setup keyboard-configuration numlockx dbus-x11 xorg x11-xserver-utils xserver-xorg-input-libinput \
+        libfuse2t64 fuse3 arandr lightdm lightdm-gtk-greeter plymouth plymouth-themes openbox tint2 obconf jgmenu gsimplecal \
+        sakura pcmanfm gdebi gdebi-core gvfs gvfs-backends desktop-base xdg-user-dirs gnome-themes-extra papirus-icon-theme \
+        hicolor-icon-theme adwaita-icon-theme lxappearance lxtask firefox-esr firefox-esr-l10n-pt-br network-manager \
+        network-manager-gnome pipewire pipewire-pulse pipewire-alsa wireplumber pavucontrol pasystray xfce4-power-manager \
+        cbatticon light-locker xsecurelock xss-lock galculator feh xfce4-screenshooter mousepad lxpolkit ffmpeg \
+        libavcodec-extra gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly \
+        gstreamer1.0-libav mesa-va-drivers fonts-noto-core fonts-noto-color-emoji fonts-liberation fonts-dejavu-core \
+        fonts-roboto fonts-font-awesome xarchiver zip unzip 7zip bzip2 xz-utils zstd unar udisks2 ntfs-3g exfatprogs \
+        dosfstools e2fsprogs btrfs-progs xfsprogs cups cups-client cups-bsd cups-filters system-config-printer \
+        printer-driver-all avahi-daemon ipp-usb hplip
 
-    extra_pkgs="$(detect_extra_pkgs)"
-    if [ -n "$extra_pkgs" ]; then
-        echo "==> Instalando pacotes detectados para o hardware:$extra_pkgs" >&2
-        # shellcheck disable=SC2086
-        install_if_available $extra_pkgs
-    fi
+    extra="$(detect_extra_pkgs)"
+    # shellcheck disable=SC2086
+    [ -n "$extra" ] && install_if_available $extra
+    [ "$DO_AUTOREMOVE" -eq 1 ] && apt autoremove -y
 
-    if [ "$DO_AUTOREMOVE" -eq 1 ]; then
-        echo "==> Removendo pacotes orfaos..." >&2
-        apt autoremove -y
-    fi
-
-    setup_pt_br_locale
-    setup_xdg_user_dirs
-    setup_touchpad_config
-
-    gtk_theme="$(detect_adwaita_dark_theme)"
-    icon_theme="$(detect_papirus_icon_theme)"
-
-    user_meta="$(setup_user_configs "$gtk_theme" "$icon_theme")"
-    wallpaper="${user_meta%%:*}"
-    target_home="${user_meta##*:}"
-
-    setup_display_and_boot "$gtk_theme" "$icon_theme" "$wallpaper" "$target_home"
+    ui="$(resolve_target_user)"; tu="${ui%%:*}"; th="${ui##*:}"
+    setup_locale_and_dirs "$tu" "$th"
+    setup_touchpad
+    gt="$(detect_theme /usr/share/themes "Adwaita-dark" "Adwaita-Dark" "Adwaita")"
+    it="$(detect_theme /usr/share/icons "Papirus-Dark" "Papirus")"
+    wp="$(setup_user_configs "$gt" "$it" "$tu" "$th")"
+    setup_display_and_boot "$gt" "$it" "$wp" "$th"
     setup_services
 
-    echo "==> Concluido (modo: $MODE)! Reinicie o sistema para aplicar idioma pt_BR, Adwaita-dark, blackfate, resolucao, LightDM e Plymouth." >&2
+    echo "==> Concluido (modo: $MODE)! Reinicie o sistema para aplicar." >&2
 }
 
 main "$@"
