@@ -20,6 +20,26 @@ install_optional_pkgs() {
     done
 }
 
+remove_greetd_tuigreet() {
+    log "Removendo greetd e tuigreet (se existirem)..."
+    sudo systemctl disable --now greetd 2>/dev/null || true
+
+    pkgs_to_remove=""
+    for p in greetd tuigreet; do
+        if dpkg -s "$p" >/dev/null 2>&1; then
+            pkgs_to_remove="$pkgs_to_remove $p"
+        fi
+    done
+
+    if [ -n "$pkgs_to_remove" ]; then
+        # shellcheck disable=SC2086
+        sudo apt-get purge -y $pkgs_to_remove || warn "Falha ao purgar alguns pacotes do greetd/tuigreet."
+        sudo apt-get autoremove -y || true
+    fi
+
+    sudo rm -rf /etc/greetd /var/cache/tuigreet
+}
+
 main() {
     [ "$(id -u)" -ne 0 ] || die "Execute este script com seu usuario normal (ele usara sudo)."
     command -v sudo >/dev/null 2>&1 || die "O pacote 'sudo' nao esta instalado."
@@ -36,12 +56,14 @@ main() {
     log "Atualizando lista de pacotes..."
     sudo apt-get update
 
+    remove_greetd_tuigreet
+
     log "Instalando labwc, Wayland, terminal, menu e utilitarios..."
     sudo apt-get install -y --no-install-recommends \
         labwc waybar swaybg foot wofi mako-notifier wlr-randr xwayland \
         xdg-desktop-portal xdg-desktop-portal-wlr \
         dbus-user-session \
-        greetd tuigreet \
+        sddm \
         pipewire wireplumber pipewire-pulse pipewire-alsa \
         network-manager network-manager-gnome \
         firefox-esr thunar gvfs gvfs-backends tumbler \
@@ -66,8 +88,22 @@ main() {
         gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly \
         gstreamer1.0-pipewire || warn "Alguns codecs opcionais nao puderam ser instalados."
 
-    log "Habilitando NetworkManager..."
+    log "Habilitando NetworkManager e SDDM..."
     sudo systemctl enable --now NetworkManager 2>/dev/null || sudo systemctl enable NetworkManager
+    sudo systemctl set-default graphical.target
+    sudo systemctl enable sddm
+
+    log "Garantindo entrada Wayland do labwc em /usr/share/wayland-sessions..."
+    if [ ! -f /usr/share/wayland-sessions/labwc.desktop ]; then
+        sudo mkdir -p /usr/share/wayland-sessions
+        sudo tee /usr/share/wayland-sessions/labwc.desktop >/dev/null <<'EOF'
+[Desktop Entry]
+Name=labwc
+Comment=A wlroots-based Wayland window switcher
+Exec=labwc
+Type=Application
+EOF
+    fi
 
     log "Criando script de ajuste de tela Wayland..."
     sudo tee /usr/local/bin/ajustar-tela-wayland >/dev/null <<'EOF'
@@ -101,31 +137,6 @@ EOF
 gtk-icon-theme-name=Papirus-Dark
 gtk-application-prefer-dark-theme=1
 EOF
-
-    log "Configurando greetd + tuigreet..."
-    GREETD_USER="_greetd"
-    if ! id "$GREETD_USER" >/dev/null 2>&1; then
-        if id greetd >/dev/null 2>&1; then
-            GREETD_USER="greetd"
-        else
-            die "Usuario do greetd (_greetd ou greetd) nao encontrado."
-        fi
-    fi
-
-    sudo mkdir -p /etc/greetd /var/cache/tuigreet
-    sudo chown "$GREETD_USER:$GREETD_USER" /var/cache/tuigreet
-    sudo chmod 0750 /var/cache/tuigreet
-
-    sudo tee /etc/greetd/config.toml >/dev/null <<EOF
-[terminal]
-vt = 1
-
-[default_session]
-command = "tuigreet --time --asterisks --remember --remember-session --cmd labwc"
-user = "$GREETD_USER"
-EOF
-
-    sudo systemctl enable greetd
 
     log "Criando configuracoes do usuario em $HOME..."
     mkdir -p "$HOME/.config/labwc" "$HOME/.config/gtk-3.0" "$HOME/.config/waybar" "$HOME/.config/wofi"
